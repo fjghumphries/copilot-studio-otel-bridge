@@ -80,8 +80,8 @@ copilot-insights-bridge/
     │   ├── multi_topic_conversation.json
     │   ├── generative_answers.json
     │   ├── error_conversation.json
-    │   ├── real_data_dump.json         # Original real data (Session 1)
-    │   └── live_data_dump.json         # Live msteams data (Session 2)
+    │   ├── real_data_dump.json         # Sanitized multi-event table export (copy of live_data_dump)
+    │   └── live_data_dump.json         # Sanitized multi-event Teams-style table export
     ├── test_extraction.py
     ├── test_reconstruction.py
     ├── test_transformation.py
@@ -104,7 +104,7 @@ copilot-insights-bridge/
 **Status**: COMPLETE
 
 - Dependencies: azure-monitor-query, azure-identity, opentelemetry-api/sdk/exporter-otlp-proto-grpc, openinference-semantic-conventions, pydantic/pydantic-settings
-- Two settings classes (split in Session 12):
+- Two settings classes:
   - `ArizeSettings` — Base class with Arize-only credentials (used by both import script and bridge)
   - `BridgeSettings(ArizeSettings)` — Adds Azure + polling + resilience + buffer + health config (bridge only)
 - Configuration via environment variables with `BRIDGE_` prefix:
@@ -119,7 +119,7 @@ copilot-insights-bridge/
   - `BRIDGE_BACKOFF_BASE_SECONDS` (default: 60), `BRIDGE_BACKOFF_MAX_SECONDS` (default: 900)
   - `BRIDGE_BUFFER_GRACE_SECONDS` (default: 0) — event buffer grace period; 0 = disabled
   - `BRIDGE_HEALTH_CHECK_ENABLED` (default: true), `BRIDGE_HEALTH_CHECK_PORT` (default: 8080)
-- Env examples (restructured in Session 12):
+- Env examples:
   - `.env.example` — Arize-only (3 vars, works for both approaches)
   - `.env.bridge.example` — Full bridge config with all settings and comments
 
@@ -222,12 +222,12 @@ Creates OTel spans from historical data (not live instrumentation). Sets explici
 - Error handling: catch exceptions per-trace (one bad conversation doesn't block the batch)
 - Graceful shutdown: `_flush_buffer()` + `tracer_provider.force_flush()` + `shutdown()`
 
-**Resilience** (added Session 9):
+**Resilience**:
 - Exponential backoff on Azure connection drops: base 60s, cap 900s, doubles per consecutive failure
 - ALERT-level logging after `max_consecutive_failures` (default: 5)
 - Failure counter resets on success
 
-**Event buffer** (added Session 11):
+**Event buffer**:
 - When `buffer_grace_seconds > 0`, events accumulate in-memory per `conversation_id`
 - Events only exported once `(now - first_seen) >= grace_seconds` — merges late arrivals into single traces
 - Cursor held back to `min(buffered timestamps) - 1μs` for crash safety
@@ -235,11 +235,11 @@ Creates OTel spans from historical data (not live instrumentation). Sets explici
 - `_flush_buffer()` exports everything on shutdown regardless of grace
 - When `buffer_grace_seconds = 0` (default), all events are immediately mature — zero behavioral change
 
-**Structured logging** (added Session 9):
+**Structured logging**:
 - `BRIDGE_LOG_FORMAT=json` for production log aggregation (JSON lines)
 - `BRIDGE_LOG_FORMAT=text` (default) for human-readable console output
 
-**Health check** (added Session 10):
+**Health check**:
 - `HealthState` tracks pipeline liveness (thread-safe via `threading.Lock`)
 - `start_health_server()` runs stdlib `http.server` on a daemon thread
 - `GET /health` returns JSON with 200 (healthy/degraded) or 503 (unhealthy)
@@ -254,7 +254,7 @@ Creates OTel spans from historical data (not live instrumentation). Sets explici
 **Files**: `tests/fixtures/*.json`, `tests/test_*.py`
 **Status**: COMPLETE — 168/168 passing
 
-- Fixtures: Synthetic App Insights response JSON + real data dumps (single conversation, multi-topic, generative answers, error cases, live msteams data)
+- Fixtures: Synthetic App Insights response JSON + sanitized multi-event table exports (single conversation, multi-topic, generative answers, error cases, Teams-style dump)
 - Extraction tests: Mock LogsQueryClient, verify Pydantic model parsing (10 tests)
 - Reconstruction tests: Feed fixtures through TraceTreeBuilder, assert tree structure (11 tests + 25 gap-analysis tests)
 - Transformation tests: Feed SpanNode trees through OpenInferenceMapper, assert correct attributes (10 tests + 8 gap-analysis tests)
@@ -310,26 +310,21 @@ Creates OTel spans from historical data (not live instrumentation). Sets explici
    - Exported 10 traces to Arize AX project `copilot-studio` (**DONE**)
    - Validated: root AGENT spans, CHAIN children for topics, LLM spans for agents, TOOL spans for actions (**DONE**)
    - Verified new metadata: knowledge_search, system_topic, topic_type, locale (**DONE**)
-6. Live validation — continuous polling (**DONE**, Session 8):
+6. Live validation — continuous polling (**DONE**):
    - `run_loop()` tested end-to-end against live App Insights → Arize (**DONE**)
    - Cursor resume works: process crash → restart → no duplicates (**DONE**)
    - 110 events processed via live polling over multiple sessions (**DONE**)
-7. Live validation — resilience (**DONE**, Session 9):
+7. Live validation — resilience (**DONE**):
    - Azure connection drop recovery with exponential backoff (**DONE**)
    - Structured JSON logging validated (**DONE**)
-8. Live validation — health check (**DONE**, Session 10):
+8. Live validation — health check (**DONE**):
    - `GET /health` returns 200 JSON with last_run_at, cursor, consecutive_failures (**DONE**)
    - `GET /ready` returns 503 before first run, 200 after (**DONE**)
-9. Live validation — event buffer (**DONE**, Session 11):
+9. Live validation — event buffer (**DONE**):
    - Cross-cycle merge: events from same turn across multiple cycles → single trace (**DONE**)
    - Grace period maturity: events held for 90s, exported as batch (**DONE**)
    - Mixed maturity: mature conversations exported while pending ones buffered (**DONE**)
-10. Partner data validation (**DONE**, Session 11):
-    - PG data (154 events) exported to `pg-copilot-test` project — 39 traces, 174 spans (**DONE**)
-    - Inputs/outputs rendering correctly in Arize UI (**DONE**)
-11. Repo restructuring (**DONE**, Session 12):
+10. Configuration split & docs (**DONE**):
     - Extracted `ArizeSettings` base class — import script no longer requires Azure creds (**DONE**)
     - Restructured `.env` examples — Arize-only `.env.example` + full `.env.bridge.example` (**DONE**)
-    - Deleted stale `.env.development.example` and `.env.production.example` (**DONE**)
     - Rewrote README to present file import and bridge as equal first-class approaches (**DONE**)
-    - Updated all CLAUDE.md files with new framing (**DONE**)

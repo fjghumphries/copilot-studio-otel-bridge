@@ -16,7 +16,7 @@ Raw events → Reconstruct trace trees → Map to OpenInference → Export via O
 
 | | File Export & Import | Continuous Bridge Service |
 |---|---|---|
-| **Use case** | One-time analysis, partner data, ad-hoc investigation | Ongoing monitoring, production observability |
+| **Use case** | One-time analysis, offline JSON exports, ad-hoc investigation | Ongoing monitoring, production observability |
 | **Prerequisites** | Python, Arize credentials | Python, Arize credentials, Azure credentials |
 | **Data source** | JSON files exported from App Insights portal | Live polling from Azure App Insights REST API |
 | **Setup time** | ~5 minutes | ~10 minutes |
@@ -24,7 +24,7 @@ Raw events → Reconstruct trace trees → Map to OpenInference → Export via O
 
 ## Approach 1: File Export & Import
 
-Best for one-time analysis, processing partner-submitted data, or when you don't have (or need) Azure API access.
+Best for one-time analysis, processing files exported from App Insights, or when you don't have (or need) Azure API access.
 
 ### Prerequisites
 

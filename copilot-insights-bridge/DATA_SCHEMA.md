@@ -99,7 +99,7 @@ Emitted when the bot runtime receives any inbound activity from the channel. Thi
 | `channel_id` | Always | `"pva-studio"` or `"msteams"` |
 | `text` | Conditional | Present only when `activity_type = "message"` (13 of 25 events) |
 | `from_id` | Always | User's ID (UUID for studio, Teams ID for msteams) |
-| `from_name` | Conditional | Present only on `msteams` channel (e.g., `"Richard Young"`) |
+| `from_name` | Conditional | Present only on `msteams` channel (e.g., display name of the sender) |
 | `recipient_id` | Always | Bot's ID (e.g., `"Default-4c10d796.../a45baa76..."`) |
 | `recipient_name` | Always | Bot name (e.g., `"auto_agent_Y6JvM"`, `"Arize Copilot Agent"`) |
 | `activity_type` | Always | Determines the nature of the inbound activity |
@@ -133,7 +133,7 @@ Emitted when the bot sends a message to the user. A single turn can produce mult
 | `channel_id` | Always | |
 | `text` | Usually | Bot response text; 27 of 30 events have text. 3 events (all on `msteams`) have null text (system/typing indicator messages) |
 | `recipient_id` | Always | User's ID (the recipient of the bot's message) |
-| `recipient_name` | Conditional | Present only on `msteams` channel (e.g., `"Richard Young"`) |
+| `recipient_name` | Conditional | Present only on `msteams` channel (e.g., display name of the recipient) |
 | `speak` | Conditional | SSML text-to-speech content; present on 14 of 30 events (greeting/scripted messages only) |
 | `design_mode` | Always | |
 | All other fields | Always null | |
@@ -346,11 +346,11 @@ The following fields exist in the schema but were always null/empty across all 1
 | Channel | `pva-studio` | `msteams` |
 | Event count | 86 | 41 |
 | Conversations | 9 | 1 |
-| `from_name` on BMR | Never populated | Always `"Richard Young"` |
+| `from_name` on BMR | Never populated | Populated on user message activities when the channel provides it |
 | `recipient_name` on BMS | Never populated | Always user's display name |
-| `user_id` format | UUID (`ac54f4e8-...`) | Teams ID (`29:1W6aRX...`) |
-| `recipient_id` (on BMR) | `Default-4c10d796.../...` | `28:c40c1118-...` |
-| `conversation_id` format | UUID | Long Teams thread ID (`a:1EBqwy...`) |
+| `user_id` format | UUID (`ac54f4e8-...`) | Teams ID (`29:<aad-object-id>...`) |
+| `recipient_id` (on BMR) | `Default-<uuid>/...` | Bot app ID (`28:<uuid>...`) |
+| `conversation_id` format | UUID | Long Teams thread ID (`a:<opaque-id>...`) |
 | Empty-text BMS events | Never | 3 events (typing indicators, system messages) |
 | `installationUpdate` | Never | 1 event |
 | `invoke` / `messageReaction` | Never | 1 each |

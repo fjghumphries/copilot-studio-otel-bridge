@@ -34,16 +34,15 @@ Export Microsoft Copilot Studio telemetry to Arize AX as OpenTelemetry/OpenInfer
 msft-copilot-integration/
 ├── README.md
 ├── CLAUDE.md
-├── copilot-insights-bridge/    # The product — source, tests, scripts, Dockerfile
-├── partner_data/               # Partner telemetry submissions + collection guides
-└── docs/                       # Reference docs (research, session log)
+├── copilot-insights-bridge/    # Source, tests, scripts, Dockerfile
+└── docs/                       # Reference docs (research, event types, Azure setup)
 ```
 
 ## Getting Started
 
 ### Approach 1: File Export & Import
 
-Best for one-time analysis, partner data, or when you don't need Azure API access.
+Best for one-time analysis, exported App Insights JSON, or when you don't need Azure API access.
 
 ```bash
 cd copilot-insights-bridge
@@ -85,8 +84,7 @@ pytest tests/ -v          # 168 tests
 - **[Full README](copilot-insights-bridge/README.md)** — Both approaches, configuration, troubleshooting
 - **[Architecture & Design](copilot-insights-bridge/PLAN.md)** — Implementation plan and decisions
 - **[Data Schemas](copilot-insights-bridge/DATA_SCHEMA.md)** — Event structures and mappings
-- **[Collection Guide](partner_data/guides/PARTNER_DATA_COLLECTION_GUIDE.md)** — Send this to partners
-- **[Research Documents](docs/)** — Background research and specifications
+- **[Reference docs](docs/)** — Integration research, Copilot event types, OpenInference notes, Azure configuration
 
 ## Key Technical Decisions
 

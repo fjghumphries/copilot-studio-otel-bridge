@@ -126,7 +126,7 @@ All env vars use `BRIDGE_` prefix:
 ## Test Patterns
 
 - Synthetic fixtures in `tests/fixtures/*.json` — small hand-crafted scenarios
-- Real data fixtures: `live_data_dump.json` (Azure table format with `columns` + `rows`)
+- Sanitized table-format fixtures: `live_data_dump.json` / `real_data_dump.json` (`columns` + `rows`)
 - `src/extraction/loader.py` provides `load_events_from_file()` for auto-detecting 4 JSON formats
 - `conftest.py` provides `load_real_data_table(name)` for table-format fixtures (raw dicts)
 - Tests use `InMemorySpanExporter` to capture and assert on exported spans without hitting Arize

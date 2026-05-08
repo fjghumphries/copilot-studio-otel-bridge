@@ -3,11 +3,10 @@
 Auto-detects and parses four JSON formats:
 
 1. **SDK table format** — ``{"tables": [{"columns": [...], "rows": [[...], ...]}]}``
-   Used by ``real_data_dump.json``, ``live_data_dump.json``.
+   Used by ``real_data_dump.json`` and ``live_data_dump.json`` (sanitized table-format fixtures).
 
 2. **Azure CLI format** — ``{"tables": [{"rows": [[...], ...]}]}``
-   Rows are arrays without column definitions.  Used by partners following the
-   collection guide.
+   Rows are arrays without column definitions (e.g. ``az monitor app-insights query`` output).
 
 3. **Event array format** — ``[{...}, {...}]`` where each dict has a
    ``customDimensions`` key.
