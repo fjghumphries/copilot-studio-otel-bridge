@@ -778,7 +778,7 @@ Trace (random trace_id)
           input.value = "what is copilot and arize ax integration details"
           output.value = "**Copilot and Arize AX Integration Details**..."
           session.id = "GcRq+wDZpgO+BiwAfVTkHMUhX7usAaBuykLrrWAnXzE="
-          user.id = "ac54f4e8-737f-472c-901f-ca8c51748964"
+          user.id = "00000000-0000-4000-8000-0000000000a1"
           metadata = '{"conversation_id":"80b24afc-...","channel_id":"pva-studio"}'
           tag.tags = ["pva-studio"]
         |
@@ -871,7 +871,7 @@ input.mime_type = "text/plain"
 output.value = "**Copilot and Arize AX Integration Details**...\nThe integration between..."
 output.mime_type = "text/plain"
 session.id = "GcRq+wDZpgO+BiwAfVTkHMUhX7usAaBuykLrrWAnXzE="
-user.id = "ac54f4e8-737f-472c-901f-ca8c51748964"
+user.id = "00000000-0000-4000-8000-0000000000a1"
 metadata = '{"conversation_id":"80b24afc-7655-4c06-841a-c6e396ced301","channel_id":"pva-studio"}'
 tag.tags = ["pva-studio"]
 ```
@@ -885,7 +885,7 @@ llm.input_messages.0.message.content = "Provide details about the integration be
 llm.output_messages.0.message.role = "assistant"
 llm.output_messages.0.message.content = "**Copilot and Arize AX Integration Details**..."
 session.id = "GcRq+wDZpgO+BiwAfVTkHMUhX7usAaBuykLrrWAnXzE="
-user.id = "ac54f4e8-737f-472c-901f-ca8c51748964"
+user.id = "00000000-0000-4000-8000-0000000000a1"
 metadata = '{"conversation_id":"80b24afc-...","channel_id":"pva-studio","topic_name":"auto_agent_Y6JvM.agent.Agent_OM0","agent_type":"SubAgent"}'
 tag.tags = ["pva-studio", "auto_agent_Y6JvM.agent.Agent_OM0"]
 ```
