@@ -10,6 +10,11 @@ param dynatraceApiToken string
 @secure()
 param arizeApiKey string = ''
 param arizeEnabled bool = false
+@description('Registry host for a private image, e.g. myacr.azurecr.io. Empty for a public image.')
+param registryServer string = ''
+param registryUsername string = ''
+@secure()
+param registryPassword string = ''
 @description('5-field cron expression, evaluated in UTC.')
 param cronExpression string = '*/5 * * * *'
 @description('Keep below the cron interval so two runs never overlap (the cursor is single-writer).')
@@ -21,8 +26,19 @@ var secrets = concat(
   ],
   arizeEnabled ? [
     { name: 'arize-api-key', value: arizeApiKey }
-  ] : []
+  ] : [],
+  empty(registryServer) ? [] : [
+    { name: 'registry-password', value: registryPassword }
+  ]
 )
+
+var registries = empty(registryServer) ? [] : [
+  {
+    server: registryServer
+    username: registryUsername
+    passwordSecretRef: 'registry-password'
+  }
+]
 
 resource job 'Microsoft.App/jobs@2024-03-01' = {
   name: name
@@ -40,6 +56,7 @@ resource job 'Microsoft.App/jobs@2024-03-01' = {
         replicaCompletionCount: 1
       }
       secrets: secrets
+      registries: registries
     }
     template: {
       containers: [

@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.49.2.45890",
-      "templateHash": "2654779741120411887"
+      "templateHash": "9309695316787507308"
     }
   },
   "parameters": {
@@ -91,6 +91,21 @@
     "arizeProjectName": {
       "type": "string",
       "defaultValue": "copilot-studio"
+    },
+    "registryServer": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Only for a private image: registry host (e.g. myacr.azurecr.io), user and password. Leave empty for the public GHCR image."
+      }
+    },
+    "registryUsername": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "registryPassword": {
+      "type": "securestring",
+      "defaultValue": ""
     },
     "location": {
       "type": "string",
@@ -235,7 +250,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "9663035841792228716"
+              "templateHash": "14136392455607000547"
             }
           },
           "parameters": {
@@ -254,6 +269,20 @@
             "storageLinkName": {
               "type": "string",
               "defaultValue": "bridgestate"
+            },
+            "settleSeconds": {
+              "type": "int",
+              "defaultValue": 240,
+              "metadata": {
+                "description": "Seconds to wait after the storage link is added. Adding it puts the environment into an Updating state for ~2-3 minutes, and creating an app before that fails with ManagedEnvironmentNotProvisioned."
+              }
+            },
+            "forceUpdateTag": {
+              "type": "string",
+              "defaultValue": "[utcNow()]",
+              "metadata": {
+                "description": "Changes on every deployment so the wait script runs each time."
+              }
             }
           },
           "resources": [
@@ -301,6 +330,24 @@
               },
               "dependsOn": [
                 "[resourceId('Microsoft.App/managedEnvironments', parameters('name'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Resources/deploymentScripts",
+              "apiVersion": "2023-08-01",
+              "name": "[format('{0}-settle', parameters('name'))]",
+              "location": "[parameters('location')]",
+              "kind": "AzureCLI",
+              "properties": {
+                "azCliVersion": "2.63.0",
+                "scriptContent": "[format('sleep {0}', parameters('settleSeconds'))]",
+                "retentionInterval": "PT1H",
+                "timeout": "PT15M",
+                "cleanupPreference": "Always",
+                "forceUpdateTag": "[parameters('forceUpdateTag')]"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.App/managedEnvironments/storages', parameters('name'), parameters('storageLinkName'))]"
               ]
             }
           ],
@@ -501,6 +548,15 @@
           },
           "arizeEnabled": {
             "value": "[parameters('enableArize')]"
+          },
+          "registryServer": {
+            "value": "[parameters('registryServer')]"
+          },
+          "registryUsername": {
+            "value": "[parameters('registryUsername')]"
+          },
+          "registryPassword": {
+            "value": "[parameters('registryPassword')]"
           }
         },
         "template": {
@@ -510,7 +566,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.49.2.45890",
-              "templateHash": "5497676808193975032"
+              "templateHash": "10848273894621614782"
             }
           },
           "parameters": {
@@ -542,10 +598,26 @@
             "arizeEnabled": {
               "type": "bool",
               "defaultValue": false
+            },
+            "registryServer": {
+              "type": "string",
+              "defaultValue": "",
+              "metadata": {
+                "description": "Registry host for a private image, e.g. myacr.azurecr.io. Empty for a public image."
+              }
+            },
+            "registryUsername": {
+              "type": "string",
+              "defaultValue": ""
+            },
+            "registryPassword": {
+              "type": "securestring",
+              "defaultValue": ""
             }
           },
           "variables": {
-            "secrets": "[concat(createArray(createObject('name', 'dt-api-token', 'value', parameters('dynatraceApiToken'))), if(parameters('arizeEnabled'), createArray(createObject('name', 'arize-api-key', 'value', parameters('arizeApiKey'))), createArray()))]"
+            "secrets": "[concat(createArray(createObject('name', 'dt-api-token', 'value', parameters('dynatraceApiToken'))), if(parameters('arizeEnabled'), createArray(createObject('name', 'arize-api-key', 'value', parameters('arizeApiKey'))), createArray()), if(empty(parameters('registryServer')), createArray(), createArray(createObject('name', 'registry-password', 'value', parameters('registryPassword')))))]",
+            "registries": "[if(empty(parameters('registryServer')), createArray(), createArray(createObject('server', parameters('registryServer'), 'username', parameters('registryUsername'), 'passwordSecretRef', 'registry-password')))]"
           },
           "resources": [
             {
@@ -565,7 +637,8 @@
                     "targetPort": 8080,
                     "transport": "http"
                   },
-                  "secrets": "[variables('secrets')]"
+                  "secrets": "[variables('secrets')]",
+                  "registries": "[variables('registries')]"
                 },
                 "template": {
                   "containers": [

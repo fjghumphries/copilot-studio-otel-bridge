@@ -2,7 +2,7 @@
 
 Runs the Copilot Studio bridge in your subscription: it reads the agent's telemetry from Application Insights and sends it to Dynatrace (optionally also Arize AX) as OpenTelemetry `gen_ai.*` spans.
 
-> **Status: templates validated, not yet deployed.** Both templates compile, lint clean and pass Azure's preflight validation. A real deployment, the Monitoring Reader grant and the Azure Files cursor have not been exercised yet (see [What is not verified](#what-is-not-verified)).
+> **Status: deployed once on a throwaway test group.** The infrastructure deploys (environment, Azure Files link, app, probes) and the container starts and authenticates with its managed identity. The Monitoring Reader grant could not be tested because the test account lacked rights to create role assignments (see [What is not verified](#what-is-not-verified)).
 
 ## Before you start
 
@@ -12,7 +12,7 @@ Runs the Copilot Studio bridge in your subscription: it reads the agent's teleme
 | App Insights resource ID | Portal: the resource, **Properties**, **Resource ID**. |
 | Dynatrace environment URL | `https://<env-id>.live.dynatrace.com`. The `.live.` host, no path. The `.apps.` host returns 404. |
 | Dynatrace ingest token | Platform token `dt0s16.*` with `openpipeline:traces:ingest`, or access token `dt0c01.*` with `openTelemetryTrace.ingest`. The bridge picks `Bearer` or `Api-Token` from the prefix. |
-| Rights | Contributor on the target resource group, plus Owner or User Access Administrator on the App Insights resource if you want the template to grant the role (otherwise turn `assignMonitoringReader` off). |
+| Rights | Contributor on the target resource group, plus Owner or User Access Administrator on the App Insights resource if you want the template to grant the role (otherwise turn `assignMonitoringReader` off, see [If the deployment fails](#if-the-deployment-fails)). |
 | Published agent traffic | Test-canvas conversations are flagged `DesignMode=True` and are **dropped by default** (`excludeDesignMode=true`). Chat with the published agent through the demo website or another channel, or set `excludeDesignMode=false` to see test traffic. |
 
 ## Option 1: always-on (default)
@@ -56,6 +56,122 @@ az deployment group create -g copilot-bridge-rg \
   --parameters appInsightsResourceId=<resource-id> dynatraceEndpoint=... dynatraceApiToken=...
 ```
 
+## If the deployment fails
+
+Find the failing step first:
+
+```bash
+az deployment operation group list -g <rg> -n <deployment-name> \
+  --query "[?properties.provisioningState=='Failed'].{res:properties.targetResource.resourceName,err:properties.statusMessage.error}" -o json
+```
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Module `role` fails with `Authorization failed ... roleAssignments/write` | Your account is not Owner or User Access Administrator on the App Insights resource. One failed module marks the whole deployment failed, although the app itself was created. (Seen on a real test deployment.) | Redeploy with `assignMonitoringReader=false`, then have someone with those rights run the `grantRoleCommand` output, or step 5 of [Install step by step](#install-step-by-step-with-the-cli). |
+| Module `app` fails with `ManagedEnvironmentNotProvisioned` | Linking the Azure Files share leaves the Container Apps environment in `Updating` for a few minutes after ARM reports it done. The template waits for this (`settleSeconds` in `modules/environment.bicep`, default 240). (Seen on a real test deployment.) | Redeploy under a new deployment name; the environment has settled by then. If it keeps happening, raise `settleSeconds`. |
+| Module `environment` fails on the `settle` script | Deployment scripts need the `Microsoft.ContainerInstance` provider registered, and a storage account that allows key access (some policies forbid it). | `az provider register -n Microsoft.ContainerInstance`, or use the CLI steps below, which poll the environment instead of sleeping. |
+| Replica cannot start, logs show an image pull error | The GHCR package is still private (new packages start private) or the tag does not exist. | Make the package public, or pass `registryServer`, `registryUsername`, `registryPassword` to use a private registry. |
+| App runs but logs show `AuthorizationFailed`, or no events at all | The identity has no role on App Insights yet, or the grant is still propagating. | Grant the role and wait 5 to 10 minutes; the app retries with backoff. |
+| Deployment succeeded, no spans in Dynatrace | See [After deploying](#after-deploying). | |
+
+## Install step by step with the CLI
+
+Use this when the template fails in a way you cannot fix, when policy blocks deployment scripts, or when you want to see each piece. It creates the same resources as Option 1, in order, and polls for the environment instead of sleeping a fixed time.
+
+### Requisites
+
+- **Tools:** Azure CLI 2.60 or newer, signed in (`az login`) to the right subscription (`az account set -s <id>`), with the Container Apps extension (`az extension add --name containerapp --upgrade`). A bash or zsh shell: the commands use `$RANDOM`, `$(...)` and heredocs, so on Windows use WSL or Git Bash.
+- **Resource providers registered** on the subscription (once, needs Contributor on the subscription): `az provider register -n Microsoft.App`, `Microsoft.OperationalInsights`, `Microsoft.Storage`. The template path also needs `Microsoft.ContainerInstance`.
+- **Permissions:** Contributor on the target resource group (or subscription, to create it). Step 5 additionally needs Owner or User Access Administrator on the App Insights resource; if you do not have that, finish steps 1 to 4 and send step 5 to someone who does.
+- **Inputs ready:** the workspace-based App Insights resource ID, the Dynatrace environment URL (`.live.` host) and ingest token with the right scope (see [Before you start](#before-you-start)), and a region that supports Container Apps.
+- **Image reachable:** the GHCR package must be public, or use a private registry and add a `registries` block with credentials to the YAML in step 4.
+- **Storage policy:** step 2 uses a storage account key, so the subscription must not forbid shared-key access on storage accounts.
+
+```bash
+RG=copilot-bridge-rg; LOC=<region>; ENV=cstudiobr-env; APP=cstudiobr-bridge
+AI_ID=<app-insights-resource-id>
+DT_URL=https://<env-id>.live.dynatrace.com
+DT_TOKEN=<token>                     # avoid leaving this in your shell history
+IMAGE=ghcr.io/fjghumphries/copilot-studio-otel-bridge:latest
+SA=cstudiobr$RANDOM$RANDOM           # 3 to 24 lowercase letters or digits
+```
+
+1. Resource group and Container Apps environment:
+
+```bash
+az group create -n $RG -l $LOC
+az containerapp env create -g $RG -n $ENV -l $LOC
+```
+
+2. Storage for the cursor, linked to the environment:
+
+```bash
+az storage account create -g $RG -n $SA -l $LOC --sku Standard_LRS --allow-shared-key-access true
+az storage share-rm create --storage-account $SA -g $RG -n bridge-state
+az containerapp env storage set -g $RG -n $ENV --storage-name bridgestate \
+  --azure-file-account-name $SA --azure-file-share-name bridge-state --access-mode ReadWrite \
+  --azure-file-account-key "$(az storage account keys list -g $RG -n $SA --query '[0].value' -o tsv)"
+```
+
+3. Wait for the environment to settle (the step the template has to sleep through):
+
+```bash
+until [ "$(az containerapp env show -g $RG -n $ENV --query properties.provisioningState -o tsv)" = Succeeded ]; do sleep 10; done
+```
+
+4. Create the app. The YAML sets the volume, probes and the single replica, which the simple `az containerapp create` flags cannot:
+
+```bash
+cat > app.yaml <<EOF
+location: $LOC
+identity: {type: SystemAssigned}
+properties:
+  environmentId: $(az containerapp env show -g $RG -n $ENV --query id -o tsv)
+  configuration:
+    ingress: {external: false, targetPort: 8080}
+    secrets: [{name: dt-api-token, value: "$DT_TOKEN"}]
+  template:
+    containers:
+    - name: bridge
+      image: $IMAGE
+      resources: {cpu: 0.25, memory: 0.5Gi}
+      env:
+      - {name: BRIDGE_APPINSIGHTS_RESOURCE_ID, value: "$AI_ID"}
+      - {name: BRIDGE_DT_ENDPOINT, value: "$DT_URL"}
+      - {name: BRIDGE_DT_API_TOKEN, secretRef: dt-api-token}
+      - {name: BRIDGE_CURSOR_PATH, value: /state/.bridge_cursor.json}
+      - {name: BRIDGE_SERVICE_NAME, value: copilot-studio}
+      - {name: BRIDGE_LOG_FORMAT, value: json}
+      volumeMounts: [{volumeName: state, mountPath: /state}]
+      probes:
+      - {type: Startup, httpGet: {path: /ready, port: 8080}, periodSeconds: 10, failureThreshold: 60}
+      - {type: Liveness, httpGet: {path: /health, port: 8080}, periodSeconds: 30}
+    volumes:
+    - name: state
+      storageType: AzureFile
+      storageName: bridgestate
+      mountOptions: uid=0,gid=0,dir_mode=0700,file_mode=0600,nobrl
+    scale: {minReplicas: 1, maxReplicas: 1}
+EOF
+az containerapp create -g $RG -n $APP --yaml app.yaml
+rm app.yaml                          # it contains the token
+```
+
+5. Let the app read App Insights (needs Owner or User Access Administrator on that resource; otherwise hand this line to someone who has it):
+
+```bash
+az role assignment create --assignee-object-id "$(az containerapp show -g $RG -n $APP --query identity.principalId -o tsv)" \
+  --assignee-principal-type ServicePrincipal --role "Monitoring Reader" --scope $AI_ID
+```
+
+6. Watch it:
+
+```bash
+az containerapp logs show -g $RG -n $APP --follow
+```
+
+Keep `maxReplicas` at 1. For the scheduled-job variant use `az containerapp job create --trigger-type Schedule --cron-expression "*/5 * * * *"` with the same image and variables, and the command `python -m src.main --once`.
+
 ## Parameters
 
 | Parameter | Default | Meaning |
@@ -85,7 +201,7 @@ fetch spans, from: now()-30m
 | summarize spans = count(), by: {gen_ai.operation.name, gen_ai.agent.name}
 ```
 
-**Empty result with no errors** usually means one of: only test-canvas traffic (`DesignMode=True`) with `excludeDesignMode=true`; the identity lacks the role (with some workspace access modes a missing grant returns no rows instead of an error); or nothing was published to a channel yet.
+**Empty result with no errors** usually means one of: only test-canvas traffic (`DesignMode=True`) with `excludeDesignMode=true`; the identity lacks the role (with some workspace access modes a missing grant may return no rows instead of an error; on the test workspace it raised `InsufficientAccessError`); or nothing was published to a channel yet.
 
 **Dynatrace silently drops spans older than roughly 30 to 60 minutes** (HTTP 200, nothing stored). The bridge therefore never queries further back than 25 minutes when Dynatrace is a target, so downtime longer than that loses the gap instead of replaying it.
 
@@ -105,14 +221,22 @@ az bicep build --file main.job.bicep --outfile azuredeploy.job.json
 
 CI fails if the committed JSON differs from a fresh compile. Once releases exist, point the button at a tag instead of `main` so template changes don't reach users unannounced.
 
-## What is not verified
+## What was verified, and what was not
 
-- A real deployment end to end (only `az deployment group validate`).
-- That **Monitoring Reader** alone is enough for the query. Microsoft's docs imply it but never state it; test with the role removed and with it granted.
-- The cursor on Azure Files: it is written with a temp file and `os.replace`, which needs to be checked on an SMB share (restart the app and confirm no spans are re-exported).
+Verified on a real deployment (Azure Spain Central, test resource group, since deleted):
+
+- All resources deploy, once the environment settle step is in place. Without it the app module fails with `ManagedEnvironmentNotProvisioned`.
+- The container starts from the built image, the health server answers, probes pass, and the app reaches Dynatrace's endpoint configuration.
+- The system-assigned identity authenticates to App Insights. Without the role, **the query fails loudly** with `InsufficientAccessError`; it does not return empty results on this workspace.
+- The Azure Files mount accepts the cursor's temp-file plus `os.replace` write.
+
+Not verified:
+
+- That **Monitoring Reader** alone is enough for the query. The test account could not create the role assignment, so the first successful cycle was never reached on Azure.
+- That the cursor survives a restart after a real cycle, and the end-to-end flow of spans from the Azure-hosted app to Dynatrace (the same pipeline was validated from a laptop with `--once`).
 - The startup probe window (about 10 minutes) against a first cycle that waits for role propagation.
-- The container image build (no Docker on the authoring machine; CI builds it).
-- Arize delivery.
+- The scheduled-job variant (compiled and validated, never deployed).
+- Arize delivery from Azure.
 
 ## Remove it
 

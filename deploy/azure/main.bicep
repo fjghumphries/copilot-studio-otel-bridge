@@ -39,6 +39,12 @@ param arizeSpaceId string = ''
 param arizeApiKey string = ''
 param arizeProjectName string = 'copilot-studio'
 
+@description('Only for a private image: registry host (e.g. myacr.azurecr.io), user and password. Leave empty for the public GHCR image.')
+param registryServer string = ''
+param registryUsername string = ''
+@secure()
+param registryPassword string = ''
+
 param location string = resourceGroup().location
 
 @minLength(3)
@@ -99,6 +105,9 @@ module app 'modules/app.bicep' = {
     dynatraceApiToken: dynatraceApiToken
     arizeApiKey: arizeApiKey
     arizeEnabled: enableArize
+    registryServer: registryServer
+    registryUsername: registryUsername
+    registryPassword: registryPassword
   }
 }
 

@@ -10,6 +10,11 @@ param dynatraceApiToken string
 @secure()
 param arizeApiKey string = ''
 param arizeEnabled bool = false
+@description('Registry host for a private image, e.g. myacr.azurecr.io. Empty for a public image.')
+param registryServer string = ''
+param registryUsername string = ''
+@secure()
+param registryPassword string = ''
 
 var secrets = concat(
   [
@@ -17,8 +22,19 @@ var secrets = concat(
   ],
   arizeEnabled ? [
     { name: 'arize-api-key', value: arizeApiKey }
-  ] : []
+  ] : [],
+  empty(registryServer) ? [] : [
+    { name: 'registry-password', value: registryPassword }
+  ]
 )
+
+var registries = empty(registryServer) ? [] : [
+  {
+    server: registryServer
+    username: registryUsername
+    passwordSecretRef: 'registry-password'
+  }
+]
 
 resource app 'Microsoft.App/containerApps@2024-03-01' = {
   name: name
@@ -35,6 +51,7 @@ resource app 'Microsoft.App/containerApps@2024-03-01' = {
         transport: 'http'
       }
       secrets: secrets
+      registries: registries
     }
     template: {
       containers: [
