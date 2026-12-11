@@ -68,13 +68,31 @@ class BridgePipeline:
         max_age = s.effective_max_span_age_minutes
         if not max_age:
             return
-        worst = (s.ingestion_lag_seconds + s.buffer_grace_seconds) / 60 + s.poll_interval_minutes
+        worst = (s.effective_ingestion_lag_seconds + s.buffer_grace_seconds) / 60 + s.poll_interval_minutes
         if worst >= max_age:
             logger.warning(
                 "Ingestion lag + grace + poll interval (~%.0f min) is not under the "
                 "%d-minute span age limit; some spans may be dropped by the backend.",
                 worst,
                 max_age,
+            )
+
+    def _warn_on_stale_events(self, events: list[AppInsightsEvent], now: datetime) -> None:
+        """Warn about late events whose own timestamp the backend will discard.
+
+        An ingestion window picks up late events, but Dynatrace still drops
+        spans whose start time is older than its age limit (HTTP 200, no error).
+        """
+        max_age = self._settings.effective_max_span_age_minutes
+        if not max_age or self._settings.window_by != "ingestion":
+            return
+        floor = now - timedelta(minutes=max_age)
+        stale = sum(1 for e in events if e.timestamp < floor)
+        if stale:
+            logger.warning(
+                "%d of %d events are older than the %d-minute span age limit and "
+                "will likely be dropped by the backend",
+                stale, len(events), max_age,
             )
 
     def _flush(self) -> bool:
@@ -124,7 +142,7 @@ class BridgePipeline:
         start_time = state.last_processed_timestamp or (
             now - timedelta(hours=self._settings.initial_lookback_hours)
         )
-        end_time = now - timedelta(seconds=self._settings.ingestion_lag_seconds)
+        end_time = now - timedelta(seconds=self._settings.effective_ingestion_lag_seconds)
 
         # Dynatrace answers HTTP 200 for spans older than ~30-60 min but silently
         # drops them, so never query further back than the backend will keep.
@@ -150,7 +168,12 @@ class BridgePipeline:
             start_time=start_time,
             end_time=end_time,
             exclude_design_mode=self._settings.exclude_design_mode,
+            window_by=self._settings.window_by,
+            event_time_margin=timedelta(
+                minutes=self._settings.event_time_margin_minutes
+            ),
         )
+        self._warn_on_stale_events(events, now)
 
         # Dedup against already-buffered events (overlapping query window)
         new_events: list[AppInsightsEvent] = []
@@ -219,8 +242,9 @@ class BridgePipeline:
 
         # Advance cursor: don't move past events still in the buffer
         if self._event_buffer:
+            # The cursor is in the same clock as the query window.
             oldest_buffered = min(
-                e.timestamp
+                (e.ingested_at or e.timestamp)
                 for events_list in self._event_buffer.values()
                 for e in events_list
             )

@@ -85,7 +85,8 @@ class TestSettings:
 
     def test_bridge_settings_defaults(self) -> None:
         s = BridgeSettings(appinsights_resource_id="r", **_dt().model_dump(exclude_none=True))
-        assert s.ingestion_lag_seconds == 300
+        assert s.window_by == "ingestion"
+        assert s.effective_ingestion_lag_seconds == 30
         assert s.exclude_design_mode is True
 
     def test_env_loading(self, monkeypatch) -> None:
@@ -322,11 +323,20 @@ class TestPipelineWindow:
             + timedelta(seconds=5)
         p._provider.shutdown()
 
-    def test_default_lag_covers_observed_p95(self) -> None:
-        p, client, _ = _pipeline(initial_lookback_hours=1)
+    def test_event_window_lag_covers_observed_p95(self) -> None:
+        p, client, _ = _pipeline(window_by="event", initial_lookback_hours=1)
         p.run_once()
         start, end = _window(client)
         assert (datetime.now(timezone.utc) - end) >= timedelta(seconds=299)
+        p._provider.shutdown()
+
+    def test_ingestion_window_needs_only_a_small_lag(self) -> None:
+        p, client, _ = _pipeline(initial_lookback_hours=1)
+        p.run_once()
+        _, end = _window(client)
+        lag = datetime.now(timezone.utc) - end
+        assert timedelta(seconds=29) <= lag <= timedelta(seconds=40)
+        assert client.query_events.call_args.kwargs["window_by"] == "ingestion"
         p._provider.shutdown()
 
     def test_dynatrace_clamps_a_long_lookback(self) -> None:

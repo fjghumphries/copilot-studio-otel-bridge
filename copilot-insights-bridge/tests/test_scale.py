@@ -263,3 +263,45 @@ class TestRootSpanKind:
     def test_setting_defaults_to_server(self):
         assert _settings().root_span_kind == "server"
         assert _settings(root_span_kind="internal").root_span_kind == "internal"
+
+
+class TestIngestionCursor:
+    """In ingestion mode the held-back cursor must use the ingestion clock."""
+
+    def test_buffered_events_hold_cursor_at_ingestion_time(self) -> None:
+        from datetime import datetime, timedelta, timezone
+        from unittest.mock import MagicMock, patch
+
+        from src.config import BridgeSettings
+        from src.extraction.models import AppInsightsEvent
+        from src.main import BridgePipeline
+
+        settings = BridgeSettings(
+            appinsights_resource_id="r", otlp_endpoint="http://127.0.0.1:1",
+            cursor_path="/nonexistent/x.json", buffer_grace_seconds=600,
+        )
+        with patch("src.main.AppInsightsClient") as cls:
+            p = BridgePipeline(settings)
+        now = datetime.now(timezone.utc)
+        ev = AppInsightsEvent(
+            timestamp=now - timedelta(minutes=10),          # old event ...
+            ingested_at=now - timedelta(seconds=45),        # ... ingested just now
+            name="BotMessageReceived", conversation_id="c1",
+        )
+        other = AppInsightsEvent(
+            timestamp=now - timedelta(minutes=20), ingested_at=now - timedelta(minutes=19),
+            name="BotMessageReceived", conversation_id="c2",
+        )
+        cls.return_value.query_events.return_value = [ev, other]
+        p._cursor = MagicMock()
+        state = MagicMock()
+        state.last_processed_timestamp = None
+        p._cursor.load.return_value = state
+        p._buffer_first_seen["c2"] = now - timedelta(hours=1)  # c2 matured, c1 still held
+        p._event_buffer["c2"] = [other]
+        p._seen_event_keys.add((other.timestamp.isoformat(), other.name, "c2"))
+        cls.return_value.query_events.return_value = [ev]
+        p.run_once()
+        held = state.last_processed_timestamp
+        assert held == ev.ingested_at - timedelta(microseconds=1)
+        p._provider.shutdown()

@@ -52,7 +52,7 @@ Copilot Studio does not expose these, and the bridge does not invent them:
 - **Model names and token counts.** No `gen_ai.request.model` or `gen_ai.usage.*`, so there is no token or cost analysis. You can set `BRIDGE_MODEL_NAME` yourself if you know it.
 - **Finish reasons**, and display names of sub-agents (only opaque IDs).
 - **Prompt and response masking.** Content capture is **on by default**. Mask or drop it downstream (Dynatrace OpenPipeline or an OpenTelemetry Collector) before sensitive conversations flow, or set `BRIDGE_CAPTURE_CONTENT=false`.
-- **Instant delivery.** Expect 5 to 10 minutes: Application Insights ingestion lag (p95 about 3 minutes) plus the poll interval.
+- **Instant delivery.** Expect the Application Insights ingestion delay (about 35 seconds typical) plus up to one poll interval (5 minutes by default, 1 minute is safe). The query window follows App Insights' own ingestion time, so late events are picked up by the next cycle rather than missed.
 
 ## Choose how to run it
 
@@ -134,7 +134,7 @@ python -m src.main --once
 caffeinate -i python -m src.main
 ```
 
-**5. Generate traffic and check.** Chat with the **published** agent (demo website or another channel; test-canvas chats are dropped by default), wait 5 to 10 minutes for ingestion lag plus the poll, then query Dynatrace, for example in a notebook:
+**5. Generate traffic and check.** Chat with the **published** agent (demo website or another channel; test-canvas chats are dropped by default), wait up to one poll interval (5 minutes by default) plus the ingestion delay, then query Dynatrace, for example in a notebook:
 
 ```
 fetch spans, from: now()-30m

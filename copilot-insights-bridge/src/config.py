@@ -159,9 +159,23 @@ class BridgeSettings(ExportSettings):
     # Polling
     poll_interval_minutes: int = 5
     initial_lookback_hours: int = 24
-    # App Insights ingestion lag margin.  Measured p95/max ~200 s on a real
-    # resource, so the old hard-coded 2 minutes skipped late events for good.
-    ingestion_lag_seconds: int = 300
+    # What the query window is measured against.  "ingestion" (default) uses
+    # App Insights' own ingestion_time(), so a late-arriving event is picked up
+    # by the cycle after it lands and needs almost no lag.  "event" uses the
+    # event timestamp and needs a long lag (p95/max ingestion delay ~200 s).
+    window_by: Literal["ingestion", "event"] = "ingestion"
+    # Safety margin before "now".  None = 30 s for "ingestion", 300 s for "event".
+    ingestion_lag_seconds: int | None = None
+    # In "ingestion" mode: how far an event's timestamp may trail its ingestion
+    # time.  Bounds the table scan; older stragglers are not exported.
+    event_time_margin_minutes: int = 60
+
+    @property
+    def effective_ingestion_lag_seconds(self) -> int:
+        """Seconds before now at which the query window ends."""
+        if self.ingestion_lag_seconds is not None:
+            return self.ingestion_lag_seconds
+        return 30 if self.window_by == "ingestion" else 300
 
     # Filtering
     exclude_design_mode: bool = True
