@@ -58,3 +58,5 @@ crash.log
 *.tfvars
 !*.tfvars.example
 tfplan
+arize_space_id
+arize_api_key

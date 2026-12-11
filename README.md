@@ -43,6 +43,10 @@ invoke_agent <agent name>          root, one per turn; carries the user message 
 
 The root span is marked as a `server` span (an entry point). Dynatrace builds services and its Distributed Traces list from entry-point spans, so with all-internal spans the data is stored but those views are empty. Set `BRIDGE_ROOT_SPAN_KIND=internal` to turn this off.
 
+**One service per agent.** By default (`BRIDGE_SERVICE_NAME_MODE=agent`) each Copilot Studio agent becomes its own Dynatrace service, named after the agent, so several agents behind one Application Insights resource stay apart. `BRIDGE_SERVICE_NAME` is only the fallback for traces with no agent name. `service.name` is an OpenTelemetry *Resource* attribute and Dynatrace ignores a span-level one (tested), so the bridge keeps one exporter per agent, capped by `BRIDGE_MAX_AGENT_SERVICES` (default 20; further agents fall back). Set `BRIDGE_SERVICE_NAME_MODE=fixed` for a single service.
+
+In Distributed Tracing, a brand-new service can take a few minutes to appear, and the **Smartscape service** toggle can hide it meanwhile; switch the toggle off to see the transactions straight away.
+
 Attributes include `gen_ai.operation.name`, `gen_ai.provider.name` (`microsoft.copilot_studio`), `gen_ai.conversation.id`, `gen_ai.agent.*`, `gen_ai.input.messages` / `gen_ai.output.messages`, and Copilot-specific details under `copilot.*` (channel, topic, design mode). Dynatrace attached its GenAI agent, provider and service entity IDs to the spans in testing; how they look in the AI Observability app has not been checked yet.
 
 ## What it cannot give you
@@ -118,7 +122,7 @@ az login            # skip if `az account show` already shows the right subscrip
 export BRIDGE_APPINSIGHTS_RESOURCE_ID="/subscriptions/<sub-id>/resourceGroups/<rg>/providers/microsoft.insights/components/<name>"
 export BRIDGE_DT_ENDPOINT="https://<env-id>.live.dynatrace.com"
 export BRIDGE_DT_API_TOKEN="$(cat ../dynatrace_token)"
-export BRIDGE_SERVICE_NAME="copilot-studio-laptop"            # distinct, so it stays apart from a later Azure deployment
+export BRIDGE_SERVICE_NAME="copilot-studio-laptop"            # fallback service for traces without an agent name
 export BRIDGE_CURSOR_PATH="$HOME/.copilot-bridge-cursor.json"  # remembers how far it has read
 ```
 
@@ -138,9 +142,11 @@ caffeinate -i python -m src.main
 
 ```
 fetch spans, from: now()-30m
-| filter service.name == "copilot-studio-laptop"
-| summarize spans = count(), by: {gen_ai.operation.name, gen_ai.agent.name}
+| filter isNotNull(gen_ai.agent.name)
+| summarize spans = count(), by: {service.name, gen_ai.operation.name, gen_ai.agent.name}
 ```
+
+With the default per-agent mode, `service.name` is the agent's name.
 
 You should see `invoke_agent` roots named after your agent, plus `invoke_workflow` spans for the topics that ran.
 
@@ -148,8 +154,29 @@ Things to know:
 
 - The laptop must stay awake and online. Downtime longer than 25 minutes loses that gap, because Dynatrace silently drops spans older than about 30 to 60 minutes.
 - To start over, delete the cursor file; the next run re-exports the last 25 minutes.
+- For lower latency, `export BRIDGE_POLL_INTERVAL_MINUTES=1 BRIDGE_BUFFER_GRACE_SECONDS=60`. The query window follows Application Insights' own ingestion time, so a 1-minute poll does not miss late events; expect roughly 2 minutes from chat to Dynatrace.
 - If port 8080 is taken, `export BRIDGE_HEALTH_CHECK_PORT=8081`. To leave conversation text out of the export, `export BRIDGE_CAPTURE_CONTENT=false`.
 - To test without any live traffic, replay a file: `python scripts/import_file.py tests/fixtures/live_data_dump.json --export --shift-to-now --include-design-mode`.
+
+### Send to Arize AX instead, or as well
+
+Targets follow the credentials you set. For Arize only, set the Arize variables and **no** Dynatrace ones (or force it with `BRIDGE_EXPORT_TARGETS=arize`):
+
+```bash
+export BRIDGE_EXPORT_TARGETS=arize
+export BRIDGE_ARIZE_SPACE_ID="$(cat ../arize_space_id)"   # untracked files, like dynatrace_token
+export BRIDGE_ARIZE_API_KEY="$(cat ../arize_api_key)"
+export BRIDGE_ARIZE_PROJECT_NAME="copilot-studio-laptop"
+export BRIDGE_SERVICE_NAME_MODE=fixed          # Arize groups by project, so per-agent exporters add nothing
+export BRIDGE_INITIAL_LOOKBACK_HOURS=1         # Arize needs span times close to ingestion time
+export BRIDGE_CURSOR_PATH="$HOME/.copilot-bridge-arize-cursor.json"
+export BRIDGE_HEALTH_CHECK_PORT=8081           # if the Dynatrace bridge runs alongside
+python -m src.main
+```
+
+- To feed **both** from one process, set the Dynatrace and Arize variables together and drop `BRIDGE_EXPORT_TARGETS`; spans then carry both attribute sets. Running two processes also works if each has its own cursor file and health port.
+- The space ID and API key must each be a **single line**. A line break in the key file (common when pasting a wrapped key) makes every export fail with `Metadata value for key api_key is invalid: Illegal header value`, and see the gap below: those events are not retried.
+- The bridge cannot tell whether the key is *right*, only that it is well-formed. Check the Arize project for spans after the first cycle.
 
 ## Deploy to Azure
 
@@ -194,6 +221,7 @@ mypy src/
 
 ## Known limitations
 
+- **A failed export still advances the cursor.** If the backend rejects a batch (for example a malformed Arize key), the bridge logs the exporter error and the cycle still counts as complete, so those events are not retried. After fixing the cause, delete the cursor file to re-read the last lookback window.
 - The cursor is a local JSON file: run **one instance only**. On Azure it lives on an Azure Files share.
 - Volume per poll cycle is bounded by memory, not by the exporter: about 40,000 to 50,000 events in the Azure template's 0.5 GiB container, and one Azure query returns at most 500,000 rows. See [Limits and capacity](copilot-insights-bridge/README.md#limits-and-capacity).
 - Downtime longer than 25 minutes (Dynatrace targets) loses the gap rather than replaying it, because Dynatrace would drop the old spans anyway.

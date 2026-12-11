@@ -136,6 +136,7 @@ These are **not** fixed, and they matter above a few thousand events per cycle:
 - **Partial query results advance the cursor.** If Azure returns partial data, the bridge logs a warning, exports what arrived, and moves the cursor to the end of the window. The remainder is never re-queried.
 - **No chunking.** A cycle is read, held and exported whole, which is what sets the memory ceiling above.
 - **No catch-up.** The loop sleeps a fixed `BRIDGE_POLL_INTERVAL_MINUTES` after each cycle, so a slow cycle widens the next window and slows the one after. With Dynatrace, the 25-minute age clamp eventually discards the backlog instead of draining it.
+- **A failed export still advances the cursor.** A rejected batch (for example an invalid Arize key) is logged by the exporter, but the cycle completes and the events are not retried. Fix the cause, then delete the cursor file to re-read the lookback window.
 - **A timed-out final flush still advances the cursor.** `force_flush` defaults to 30 seconds; a very large cycle against a slow backend can exceed it.
 
 For sustained high volume, run the bridge on a schedule with a short interval rather than a long one, give the container more memory than the template's default, and watch the logs for `Queue full` and `force_flush() timed out`.
@@ -220,6 +221,10 @@ To add an event type, edit `src/reconstruction/tree_builder.py`. To change attri
 **Authentication errors.** The bridge uses `DefaultAzureCredential`: `az login`, environment variables or a managed identity. `az account show` confirms the active subscription.
 
 **Nothing in Dynatrace.** Check the logs for HTTP errors from the exporter; confirm the `.live.` host and token scope; check for the warning that older data was skipped; and remember spans older than about 30 to 60 minutes are accepted and then dropped.
+
+**`Illegal header value` / `Invalid metadata` from the Arize exporter.** The API key or space ID contains a line break, space or other illegal character, usually from pasting a wrapped key into its file. Keep each on one line (`tr -d '[:space:]'` cleans a file), then delete the cursor file so the missed window is re-read.
+
+**Service missing in Distributed Tracing.** A new service can take a few minutes, and the *Smartscape service* toggle can hide it. Switch the toggle off, or query `fetch spans | filter gen_ai.agent.name == "<agent>"`.
 
 **Spans missing in Arize.** Confirm the space ID and API key and outbound access to `otlp.arize.com:443`. For historical data use `--shift-to-now`, otherwise Arize's span detail panel stays blank.
 
