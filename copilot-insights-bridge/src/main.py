@@ -251,6 +251,15 @@ class BridgePipeline:
         if not self._event_buffer:
             if not events:
                 logger.info("No new events in window %s -> %s", start_time, end_time)
+                # Nothing buffered and nothing returned: the window is fully
+                # covered, so move the cursor.  Otherwise every empty cycle
+                # re-queries (and re-warns about) the same stretch.
+                state.last_processed_timestamp = end_time
+                state.last_run_at = now
+                try:
+                    self._cursor.save(state)
+                except OSError:
+                    logger.warning("Failed to save cursor", exc_info=True)
             return 0
 
         # Determine mature conversations

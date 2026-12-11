@@ -377,3 +377,18 @@ class TestPerAgentServices:
 
     def test_default_mode_is_agent(self):
         assert _settings().service_name_mode == "agent"
+
+
+class TestIdleCursor:
+    def test_empty_cycle_advances_cursor(self):
+        pipe = _pipeline(_settings())
+        pipe._client.query_events.return_value = []
+        store = {}
+        pipe._cursor.load.side_effect = lambda: store.get("s", CursorState())
+        pipe._cursor.save.side_effect = lambda st: store.__setitem__("s", st)
+        pipe.run_once()
+        advanced = store["s"].last_processed_timestamp
+        assert advanced is not None
+        pipe.run_once()
+        start = pipe._client.query_events.call_args.kwargs["start_time"]
+        assert start == advanced
