@@ -1,27 +1,129 @@
-"""Bridge configuration via environment variables."""
+"""Bridge configuration via environment variables (prefix ``BRIDGE_``)."""
 
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings
 
+TARGET_NAMES = ("dynatrace", "arize", "otlp")
 
-class ArizeSettings(BaseSettings):
-    """Arize-only settings used by both the bridge service and import script.
+# Measured on a Dynatrace sprint tenant (2026-12-11): a span 30 min old was
+# stored, spans 1 h old and older got HTTP 200 and were silently dropped.
+# Stay safely under the lower bound.
+_DEFAULT_DT_MAX_SPAN_AGE_MINUTES = 25
 
-    All settings are loaded from environment variables with the ``BRIDGE_`` prefix.
+
+class ExportSettings(BaseSettings):
+    """Export-side settings shared by the bridge service and the import script.
+
+    Targets are inferred from the credentials present unless
+    ``BRIDGE_EXPORT_TARGETS`` (comma-separated: dynatrace, arize, otlp) is set.
     """
 
     model_config = {"env_prefix": "BRIDGE_"}
 
-    # Arize AX OTLP destination
-    arize_space_id: str
-    arize_api_key: str
+    export_targets: str | None = None
+    semconv: Literal["genai", "openinference", "both"] | None = None
+    capture_content: bool = True
+
+    # Resource / agent identity
+    service_name: str = "copilot-studio"
+    agent_name: str | None = None  # fallback when App Insights gives none
+    model_name: str | None = None  # opt-in; Copilot Studio telemetry has no model
+
+    # Dynatrace (OTLP/HTTP, protobuf)
+    dt_endpoint: str | None = None  # https://<env>.live.dynatrace.com
+    dt_api_token: SecretStr | None = None
+    dt_auth_scheme: Literal["auto", "api-token", "bearer"] = "auto"
+    max_span_age_minutes: int | None = None  # None = 25 with Dynatrace, else off
+
+    # Arize AX
+    arize_space_id: str | None = None
+    arize_api_key: SecretStr | None = None
     arize_project_name: str = "copilot-studio"
+    arize_protocol: Literal["grpc", "http"] = "grpc"
+
+    # Generic OTLP/HTTP target, e.g. an OpenTelemetry Collector
+    otlp_endpoint: str | None = None  # base URL; /v1/traces is appended
+    otlp_headers: SecretStr | None = None  # "k1=v1,k2=v2"
+
+    @model_validator(mode="after")
+    def _check_targets(self) -> ExportSettings:
+        targets = self.targets  # raises on unknown names / nothing configured
+        missing: list[str] = []
+        if "dynatrace" in targets:
+            if not self.dt_endpoint:
+                missing.append("BRIDGE_DT_ENDPOINT")
+            if self.dt_api_token is None:
+                missing.append("BRIDGE_DT_API_TOKEN")
+        if "arize" in targets:
+            if not self.arize_space_id:
+                missing.append("BRIDGE_ARIZE_SPACE_ID")
+            if self.arize_api_key is None:
+                missing.append("BRIDGE_ARIZE_API_KEY")
+        if "otlp" in targets and not self.otlp_endpoint:
+            missing.append("BRIDGE_OTLP_ENDPOINT")
+        if missing:
+            raise ValueError(
+                f"Export target(s) {sorted(targets)} need: {', '.join(missing)}"
+            )
+        return self
+
+    @property
+    def targets(self) -> list[str]:
+        if self.export_targets:
+            names = [t.strip().lower() for t in self.export_targets.split(",") if t.strip()]
+            unknown = [n for n in names if n not in TARGET_NAMES]
+            if unknown:
+                raise ValueError(
+                    f"Unknown BRIDGE_EXPORT_TARGETS entries {unknown}; use {TARGET_NAMES}"
+                )
+            return list(dict.fromkeys(names))
+        inferred = []
+        if self.dt_endpoint or self.dt_api_token:
+            inferred.append("dynatrace")
+        if self.arize_space_id or self.arize_api_key:
+            inferred.append("arize")
+        if self.otlp_endpoint:
+            inferred.append("otlp")
+        if not inferred:
+            raise ValueError(
+                "No export target configured. Set BRIDGE_DT_ENDPOINT + BRIDGE_DT_API_TOKEN "
+                "and/or BRIDGE_ARIZE_SPACE_ID + BRIDGE_ARIZE_API_KEY and/or BRIDGE_OTLP_ENDPOINT."
+            )
+        return inferred
+
+    @property
+    def effective_semconv(self) -> str:
+        """Which attribute conventions to write.
+
+        Arize-only keeps OpenInference so existing users see no change; any
+        other target gets ``gen_ai.*``, plus OpenInference when Arize is also a
+        target.  An explicit ``BRIDGE_SEMCONV`` always wins.
+        """
+        if self.semconv:
+            return self.semconv
+        targets = set(self.targets)
+        if targets == {"arize"}:
+            return "openinference"
+        return "both" if "arize" in targets else "genai"
+
+    @property
+    def effective_max_span_age_minutes(self) -> int:
+        """Spans older than this are not exported (0 = no limit)."""
+        if self.max_span_age_minutes is not None:
+            return self.max_span_age_minutes
+        return _DEFAULT_DT_MAX_SPAN_AGE_MINUTES if "dynatrace" in self.targets else 0
 
 
-class BridgeSettings(ArizeSettings):
-    """Full settings for the continuous bridge service (adds Azure + polling config).
+# Backwards-compatible name used by older scripts.
+ArizeSettings = ExportSettings
 
-    Inherits Arize credentials from :class:`ArizeSettings`.
-    """
+
+class BridgeSettings(ExportSettings):
+    """Full settings for the continuous bridge service (adds Azure + polling config)."""
 
     # Azure Application Insights
     appinsights_resource_id: str
@@ -29,6 +131,9 @@ class BridgeSettings(ArizeSettings):
     # Polling
     poll_interval_minutes: int = 5
     initial_lookback_hours: int = 24
+    # App Insights ingestion lag margin.  Measured p95/max ~200 s on a real
+    # resource, so the old hard-coded 2 minutes skipped late events for good.
+    ingestion_lag_seconds: int = 300
 
     # Filtering
     exclude_design_mode: bool = True

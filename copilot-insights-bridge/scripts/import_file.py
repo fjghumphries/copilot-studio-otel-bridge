@@ -2,22 +2,22 @@
 """Universal file import for Copilot Studio telemetry.
 
 Loads one or more JSON files (any supported format), reconstructs trace
-trees, and optionally exports them to Arize AX.
+trees, and optionally exports them to Dynatrace, Arize AX and/or an OTLP endpoint.
 
 Usage:
-    python scripts/import_to_arize.py data.json                          # inspect (default)
-    python scripts/import_to_arize.py data.json --export                 # export to Arize
-    python scripts/import_to_arize.py data.json --export --shift-to-now  # with timestamp shift
-    python scripts/import_to_arize.py *.json --export                    # multiple files
-    python scripts/import_to_arize.py data.json --stats                  # statistics only
-    python scripts/import_to_arize.py data.json --diagnose               # gap analysis only
+    python scripts/import_file.py data.json                          # inspect (default)
+    python scripts/import_file.py data.json --export                 # export (targets from env)
+    python scripts/import_file.py data.json --export --shift-to-now  # with timestamp shift
+    python scripts/import_file.py *.json --export                    # multiple files
+    python scripts/import_file.py data.json --stats                  # statistics only
+    python scripts/import_file.py data.json --diagnose               # gap analysis only
 """
 
 import argparse
 import logging
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # Add project root to path
@@ -27,7 +27,6 @@ from src.extraction.loader import load_events_from_file
 from src.extraction.models import AppInsightsEvent
 from src.logging_config import configure_logging
 from src.reconstruction.tree_builder import TraceTreeBuilder, shift_tree_timestamps
-from src.transformation.mapper import OpenInferenceMapper
 
 configure_logging(fmt="text")
 logger = logging.getLogger(__name__)
@@ -35,12 +34,14 @@ logger = logging.getLogger(__name__)
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Import Copilot Studio telemetry files to Arize AX.",
+        description=(
+            "Import Copilot Studio telemetry files into Dynatrace, Arize AX or an OTLP endpoint."
+        ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""\
 examples:
     %(prog)s data.json                          # inspect (stats + diagnose)
-    %(prog)s data.json --export                 # export to Arize
+    %(prog)s data.json --export                 # export (targets from env)
     %(prog)s data.json --export --shift-to-now  # shift timestamps to now
     %(prog)s *.json --export                    # multiple files
     %(prog)s data.json --stats                  # statistics only
@@ -55,7 +56,19 @@ examples:
     parser.add_argument(
         "--export",
         action="store_true",
-        help="Push traces to Arize AX (requires BRIDGE_* env vars)",
+        help="Push traces to the configured targets (requires BRIDGE_* env vars)",
+    )
+    parser.add_argument(
+        "--target",
+        action="append",
+        choices=["dynatrace", "arize", "otlp"],
+        help="Export target (repeatable). Default: inferred from the BRIDGE_* credentials set.",
+    )
+    parser.add_argument(
+        "--allow-stale",
+        action="store_true",
+        help="Export even if traces are older than the Dynatrace span age limit "
+        "(the backend will silently drop them)",
     )
     parser.add_argument(
         "--shift-to-now",
@@ -202,60 +215,89 @@ def run_diagnostics(events: list[AppInsightsEvent]) -> None:
 # Export
 # ---------------------------------------------------------------------------
 
-def export_trees(trees: list, shift_to_now: bool) -> None:
-    """Export trace trees to Arize AX via OTLP."""
-    from dotenv import load_dotenv
+def export_trees(
+    trees: list,
+    shift_to_now: bool,
+    targets: list[str] | None = None,
+    allow_stale: bool = False,
+) -> None:
+    """Export trace trees to the configured targets via OTLP."""
+    try:
+        from dotenv import load_dotenv
 
-    load_dotenv()
+        load_dotenv()
+    except ImportError:  # python-dotenv is optional
+        pass
 
-    from src.config import ArizeSettings
-    from src.export.otel_exporter import create_tracer_provider, shutdown_tracer_provider
+    from src.config import ExportSettings
+    from src.export.otel_exporter import (
+        build_targets,
+        create_tracer_provider,
+        shutdown_tracer_provider,
+    )
     from src.export.span_builder import SpanBuilder
+    from src.transformation.factory import build_mapper
 
-    settings = ArizeSettings()  # type: ignore[call-arg]
+    overrides = {"export_targets": ",".join(targets)} if targets else {}
+    settings = ExportSettings(**overrides)  # type: ignore[call-arg]
 
     # Optionally shift timestamps so every trace ends near "now".
     # Arize's span detail panel queries a narrow 2-day window around each
-    # span's startTime.  If the data spans more than ~2 days, a single
-    # global offset leaves older traces outside that window, causing blank
-    # detail panels.  Shift each tree individually to avoid this.
+    # span's startTime, and Dynatrace silently drops spans older than ~30-60
+    # minutes.  Shift each tree individually so none falls outside either.
+    now = datetime.now(timezone.utc)
     if shift_to_now and trees:
-        now = datetime.now(timezone.utc)
         for root in trees:
             tree_end = root.end_time
             if tree_end.tzinfo is None:
                 tree_end = tree_end.replace(tzinfo=timezone.utc)
-            offset = now - tree_end
-            shift_tree_timestamps(root, offset)
+            shift_tree_timestamps(root, now - tree_end)
         logger.info("Shifted %d trees so each ends at now", len(trees))
 
-    # Set up Arize OTLP exporter
-    provider = create_tracer_provider(
-        space_id=settings.arize_space_id,
-        api_key=settings.arize_api_key,
-        project_name=settings.arize_project_name,
-    )
-    tracer = provider.get_tracer("copilot-bridge")
-    span_builder = SpanBuilder(tracer)
-    mapper = OpenInferenceMapper()
+    max_age = settings.effective_max_span_age_minutes
+    if max_age and not allow_stale:
+        cutoff = now - timedelta(minutes=max_age)
+        stale = [r for r in trees if _aware(r.start_time) < cutoff]
+        if stale:
+            logger.error(
+                "%d of %d traces start more than %d minutes ago. Dynatrace answers HTTP 200 "
+                "for such spans but silently drops them. Re-run with --shift-to-now "
+                "(or --allow-stale to send them anyway).",
+                len(stale),
+                len(trees),
+                max_age,
+            )
+            sys.exit(2)
 
-    # Export each tree
+    provider = create_tracer_provider(
+        build_targets(settings),
+        service_name=settings.service_name,
+        arize_project_name=settings.arize_project_name if "arize" in settings.targets else None,
+    )
+    span_builder = SpanBuilder(provider.get_tracer("copilot-bridge"))
+    mapper = build_mapper(settings)
+
     exported = 0
     for root in trees:
         try:
-            span_builder.export_trace_tree(root, attributes_map=mapper.map_attributes)
+            span_builder.export_trace_tree(
+                root, attributes_map=mapper.map_attributes, name_map=mapper.span_name
+            )
             exported += 1
         except Exception:
             logger.exception("Failed to export tree: %s", root.name)
 
-    # Flush and shutdown
-    logger.info("Flushing spans to Arize...")
+    logger.info("Flushing spans to %s...", ", ".join(settings.targets))
     provider.force_flush()
     shutdown_tracer_provider(provider)
     logger.info(
-        "Done. Exported %d/%d traces to Arize project '%s'",
-        exported, len(trees), settings.arize_project_name,
+        "Done. Exported %d/%d traces to %s (conventions: %s)",
+        exported, len(trees), ", ".join(settings.targets), settings.effective_semconv,
     )
+
+
+def _aware(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
 # ---------------------------------------------------------------------------
@@ -308,7 +350,12 @@ def main(argv: list[str] | None = None) -> None:
         builder = TraceTreeBuilder()
         trees = builder.build_trees(all_events)
         logger.info("Built %d trace trees", len(trees))
-        export_trees(trees, shift_to_now=args.shift_to_now)
+        export_trees(
+            trees,
+            shift_to_now=args.shift_to_now,
+            targets=args.target,
+            allow_stale=args.allow_stale,
+        )
 
 
 if __name__ == "__main__":

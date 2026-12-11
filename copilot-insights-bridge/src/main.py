@@ -1,27 +1,29 @@
-"""Pipeline orchestration for the Copilot Studio to Arize AX bridge."""
+"""Pipeline orchestration for the Copilot Studio bridge (Dynatrace / Arize AX / OTLP)."""
 
+import argparse
 import logging
 import math
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 
-from azure.core.exceptions import AzureError
-
 from src.config import BridgeSettings
+from src.export.otel_exporter import (
+    build_targets,
+    create_tracer_provider,
+    shutdown_tracer_provider,
+)
+from src.export.span_builder import SpanBuilder
 from src.extraction.client import AppInsightsClient
 from src.extraction.models import AppInsightsEvent
 from src.health import HealthState, start_health_server
 from src.logging_config import configure_logging
+from src.reconstruction.span_models import SpanNode
 from src.reconstruction.tree_builder import TraceTreeBuilder
-from src.transformation.mapper import OpenInferenceMapper
-from src.export.otel_exporter import create_tracer_provider, shutdown_tracer_provider
-from src.export.span_builder import SpanBuilder
 from src.state.cursor import Cursor
+from src.transformation.factory import build_mapper
 
 logger = logging.getLogger(__name__)
-
-# Safety buffer to account for App Insights ingestion lag.
-_INGESTION_LAG = timedelta(minutes=2)
 
 
 def _event_dedup_key(event: AppInsightsEvent) -> tuple[str, str, str]:
@@ -36,12 +38,15 @@ class BridgePipeline:
         self._settings = settings
         self._client = AppInsightsClient(resource_id=settings.appinsights_resource_id)
         self._tree_builder = TraceTreeBuilder()
-        self._mapper = OpenInferenceMapper()
+        self._mapper = build_mapper(settings)
         self._provider = create_tracer_provider(
-            space_id=settings.arize_space_id,
-            api_key=settings.arize_api_key,
-            project_name=settings.arize_project_name,
+            build_targets(settings),
+            service_name=settings.service_name,
+            arize_project_name=(
+                settings.arize_project_name if "arize" in settings.targets else None
+            ),
         )
+        self._warn_if_window_exceeds_age_limit()
         self._span_builder = SpanBuilder(self._provider.get_tracer("copilot-bridge"))
         self._cursor = Cursor(cursor_path=settings.cursor_path)
 
@@ -49,6 +54,34 @@ class BridgePipeline:
         self._event_buffer: dict[str, list[AppInsightsEvent]] = {}
         self._buffer_first_seen: dict[str, datetime] = {}
         self._seen_event_keys: set[tuple[str, str, str]] = set()
+
+    def _warn_if_window_exceeds_age_limit(self) -> None:
+        s = self._settings
+        max_age = s.effective_max_span_age_minutes
+        if not max_age:
+            return
+        worst = (s.ingestion_lag_seconds + s.buffer_grace_seconds) / 60 + s.poll_interval_minutes
+        if worst >= max_age:
+            logger.warning(
+                "Ingestion lag + grace + poll interval (~%.0f min) is not under the "
+                "%d-minute span age limit; some spans may be dropped by the backend.",
+                worst,
+                max_age,
+            )
+
+    def _export_trees(self, trees: list[SpanNode]) -> int:
+        exported = 0
+        for root in trees:
+            try:
+                self._span_builder.export_trace_tree(
+                    root,
+                    attributes_map=self._mapper.map_attributes,
+                    name_map=self._mapper.span_name,
+                )
+                exported += 1
+            except Exception:
+                logger.exception("Failed to export tree rooted at %s", root)
+        return exported
 
     def run_once(self) -> int:
         """Execute a single poll cycle. Returns the number of events exported."""
@@ -59,7 +92,22 @@ class BridgePipeline:
         start_time = state.last_processed_timestamp or (
             now - timedelta(hours=self._settings.initial_lookback_hours)
         )
-        end_time = now - _INGESTION_LAG
+        end_time = now - timedelta(seconds=self._settings.ingestion_lag_seconds)
+
+        # Dynatrace answers HTTP 200 for spans older than ~30-60 min but silently
+        # drops them, so never query further back than the backend will keep.
+        max_age = self._settings.effective_max_span_age_minutes
+        if max_age:
+            floor = now - timedelta(minutes=max_age)
+            if start_time < floor:
+                logger.warning(
+                    "Skipping %s -> %s: older than the %d-minute span age limit "
+                    "(the backend would drop it without an error)",
+                    start_time,
+                    floor,
+                    max_age,
+                )
+                start_time = floor
 
         if start_time >= end_time:
             logger.debug("Time window is empty, skipping cycle")
@@ -128,15 +176,7 @@ class BridgePipeline:
         )
         trees = self._tree_builder.build_trees(mature_events)
 
-        exported = 0
-        for root in trees:
-            try:
-                self._span_builder.export_trace_tree(
-                    root, attributes_map=self._mapper.map_attributes
-                )
-                exported += 1
-            except Exception:
-                logger.exception("Failed to export tree rooted at %s", root)
+        exported = self._export_trees(trees)
 
         # force_flush: swallow errors -- spans are queued in BatchSpanProcessor
         # which has its own retry. Don't block cursor advancement.
@@ -193,15 +233,7 @@ class BridgePipeline:
         logger.info("Flushing %d buffered events on shutdown", len(all_events))
         trees = self._tree_builder.build_trees(all_events)
 
-        exported = 0
-        for root in trees:
-            try:
-                self._span_builder.export_trace_tree(
-                    root, attributes_map=self._mapper.map_attributes
-                )
-                exported += 1
-            except Exception:
-                logger.exception("Failed to export tree rooted at %s", root)
+        self._export_trees(trees)
 
         return len(all_events)
 
@@ -263,10 +295,48 @@ class BridgePipeline:
                 logger.warning("Shutdown tracer provider failed", exc_info=True)
 
 
-def main() -> None:
-    """Entry point: load settings and start the polling loop."""
+def run_single_cycle(pipeline: BridgePipeline) -> int:
+    """Run exactly one cycle, flush and shut down.  Returns a process exit code.
+
+    For scheduled runs (Container Apps Job, cron).  The cursor file carries
+    state between runs, so it must live on persistent storage.
+    """
+    try:
+        count = pipeline.run_once()
+        pipeline._flush_buffer()
+        flushed = pipeline._provider.force_flush()
+        if not flushed:
+            logger.warning("force_flush() timed out; some spans may not have been delivered")
+        logger.info("Single cycle complete: %d events", count)
+        return 0
+    except Exception:
+        logger.exception("Single cycle failed")
+        return 1
+    finally:
+        try:
+            shutdown_tracer_provider(pipeline._provider)
+        except Exception:
+            logger.warning("Shutdown tracer provider failed", exc_info=True)
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Entry point: load settings and start the polling loop (or one cycle)."""
+    parser = argparse.ArgumentParser(description="Copilot Studio telemetry bridge")
+    parser.add_argument(
+        "--once",
+        action="store_true",
+        help="Run a single poll cycle and exit (for scheduled jobs)",
+    )
+    args = parser.parse_args(argv)
+
     settings = BridgeSettings()  # type: ignore[call-arg]
     configure_logging(fmt=settings.log_format)
+
+    if args.once:
+        if settings.buffer_grace_seconds:
+            logger.info("--once: ignoring BRIDGE_BUFFER_GRACE_SECONDS (buffer is in memory)")
+            settings.buffer_grace_seconds = 0
+        sys.exit(run_single_cycle(BridgePipeline(settings)))
 
     health_state = HealthState(
         poll_interval_seconds=settings.poll_interval_minutes * 60,

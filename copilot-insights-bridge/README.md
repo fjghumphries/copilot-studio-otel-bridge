@@ -62,20 +62,20 @@ cp .env.example .env
 
 ```bash
 # Default: shows statistics + gap analysis diagnostics
-python scripts/import_to_arize.py data.json
+python scripts/import_file.py data.json
 
 # Statistics only
-python scripts/import_to_arize.py data.json --stats
+python scripts/import_file.py data.json --stats
 
 # Gap analysis only
-python scripts/import_to_arize.py data.json --diagnose
+python scripts/import_file.py data.json --diagnose
 ```
 
 **5. Export to Arize**
 
 ```bash
 source .env
-python scripts/import_to_arize.py data.json --export --shift-to-now
+python scripts/import_file.py data.json --export --shift-to-now
 ```
 
 The `--shift-to-now` flag adjusts timestamps so Arize's span detail panel renders correctly for historical data.
@@ -94,7 +94,7 @@ The loader auto-detects four JSON formats:
 ### Command Reference
 
 ```bash
-python scripts/import_to_arize.py <files> [options]
+python scripts/import_file.py <files> [options]
 
 Options:
   --stats                Show event statistics (counts, time range, channels, topics)

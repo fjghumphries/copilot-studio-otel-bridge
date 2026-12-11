@@ -25,8 +25,8 @@ ruff check src/ tests/
 mypy src/
 
 # Approach 1: File export & import (requires only BRIDGE_ARIZE_* env vars)
-python scripts/import_to_arize.py data.json                          # inspect (stats + diagnostics)
-python scripts/import_to_arize.py data.json --export --shift-to-now  # export to Arize
+python scripts/import_file.py data.json                          # inspect (stats + diagnostics)
+python scripts/import_file.py data.json --export --shift-to-now  # export to Arize
 python scripts/diagnose_gaps.py live_data_dump.json                  # detailed per-span analysis
 
 # Approach 2: Continuous bridge service (requires full .env with Azure + Arize creds)
@@ -38,7 +38,7 @@ python -m src.main
 See `copilot-insights-bridge/CLAUDE.md` for detailed architecture, span hierarchy, configuration table, and technical gotchas.
 
 Two approaches, same pipeline:
-- **File import** (`scripts/import_to_arize.py`) — Load JSON files, reconstruct, export. Uses `ArizeSettings` (Arize creds only).
+- **File import** (`scripts/import_file.py`) — Load JSON files, reconstruct, export. Uses `ExportSettings` (export targets only; see `.env.example`).
 - **Continuous bridge** (`src/main.py`) — Poll Azure App Insights, reconstruct, export. Uses `BridgeSettings` (Arize + Azure creds).
 
 Pipeline: `extraction/ → reconstruction/ → transformation/ → export/`

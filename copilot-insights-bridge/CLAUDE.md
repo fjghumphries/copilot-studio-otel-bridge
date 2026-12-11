@@ -30,10 +30,10 @@ mypy src/
 python -m src.main
 
 # Import a data file (default: inspect mode — stats + diagnostics)
-python scripts/import_to_arize.py tests/fixtures/live_data_dump.json
+python scripts/import_file.py tests/fixtures/live_data_dump.json
 
 # Import and export to Arize (requires BRIDGE_* env vars)
-python scripts/import_to_arize.py data.json --export --shift-to-now
+python scripts/import_file.py data.json --export --shift-to-now
 
 # Offline gap analysis (detailed per-span report)
 python scripts/diagnose_gaps.py live_data_dump.json
@@ -117,7 +117,7 @@ All env vars use `BRIDGE_` prefix:
 
 - **Arize time window issue**: `TraceSlideoverSpanDetailsQuery` builds a narrow 2-day window from span `startTime`. Historical re-exports need `--shift-to-now` so `recordTimestamp` aligns with span times.
 
-- **`shift_tree_timestamps()`** in `src/reconstruction/tree_builder.py` is the shared function for recursively offsetting all span times in a tree. Used by `scripts/import_to_arize.py --shift-to-now`.
+- **`shift_tree_timestamps()`** in `src/reconstruction/tree_builder.py` is the shared function for recursively offsetting all span times in a tree. Used by `scripts/import_file.py --shift-to-now`.
 
 - **Event buffer**: When `buffer_grace_seconds > 0`, events are held in memory per `conversation_id` until the grace period elapses. This prevents cross-cycle trace splitting when App Insights delivers events from a single turn across multiple poll cycles. Cursor advancement is held back to `min(buffered timestamps) - 1μs` so a crash re-queries buffered events. Dedup keys `(timestamp, name, conversation_id)` prevent double-counting on overlapping query windows. `_flush_buffer()` exports everything on shutdown.
 

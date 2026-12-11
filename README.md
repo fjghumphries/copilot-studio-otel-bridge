@@ -52,11 +52,11 @@ pip install .
 cp .env.example .env          # Add your Arize credentials
 
 # Inspect a data file
-python scripts/import_to_arize.py data.json
+python scripts/import_file.py data.json
 
 # Export to Arize
 source .env
-python scripts/import_to_arize.py data.json --export --shift-to-now
+python scripts/import_file.py data.json --export --shift-to-now
 ```
 
 ### Approach 2: Continuous Bridge Service
