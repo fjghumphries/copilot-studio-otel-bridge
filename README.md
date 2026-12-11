@@ -94,6 +94,61 @@ Dynatrace silently drops spans older than roughly 30 to 60 minutes, so historica
 2. In Copilot Studio: **Settings → Advanced → Application Insights**, paste the connection string, save and publish.
 3. Test-canvas conversations are flagged `DesignMode=True` and are **dropped by default**. Chat with the published agent (demo website or another channel), or set `BRIDGE_EXCLUDE_DESIGN_MODE=false`.
 
+## Test it locally on your laptop
+
+The quickest way to see real data in Dynatrace, and the fallback when you cannot get the Azure role grant. It reads Application Insights with **your own** `az login`, so it needs no deployment and no extra Azure permissions beyond reading that resource.
+
+Requirements: Python 3.10 or newer, the Azure CLI signed in as a user who can read the Application Insights resource, a Dynatrace ingest token, and a **published** Copilot Studio agent that has been chatted with (see [Prerequisites on the Copilot Studio side](#prerequisites-on-the-copilot-studio-side)).
+
+**1. Install, once.** The virtual environment goes outside the repository so it cannot be committed.
+
+```bash
+cd copilot-insights-bridge
+python3 -m venv ~/copilot-bridge-venv
+source ~/copilot-bridge-venv/bin/activate
+pip install .
+az login            # skip if `az account show` already shows the right subscription
+```
+
+**2. Configure.** Put the token in a file that is not tracked (the repository already ignores `dynatrace_token`), and read it from there so it never appears in your shell history or on screen.
+
+```bash
+export BRIDGE_APPINSIGHTS_RESOURCE_ID="/subscriptions/<sub-id>/resourceGroups/<rg>/providers/microsoft.insights/components/<name>"
+export BRIDGE_DT_ENDPOINT="https://<env-id>.live.dynatrace.com"
+export BRIDGE_DT_API_TOKEN="$(cat ../dynatrace_token)"
+export BRIDGE_SERVICE_NAME="copilot-studio-laptop"            # distinct, so it stays apart from a later Azure deployment
+export BRIDGE_CURSOR_PATH="$HOME/.copilot-bridge-cursor.json"  # remembers how far it has read
+```
+
+**3. Run one cycle.** It reads the last 25 minutes and exits. The last log line should be `Cycle complete: N events, M trees exported`. `N` is 0 when nobody chatted with the published agent in that window, which is not an error.
+
+```bash
+python -m src.main --once
+```
+
+**4. Run continuously.** `caffeinate -i` keeps the Mac from sleeping while it runs. Stop with `Ctrl-C`; the cursor lets the next start continue where it stopped.
+
+```bash
+caffeinate -i python -m src.main
+```
+
+**5. Generate traffic and check.** Chat with the **published** agent (demo website or another channel; test-canvas chats are dropped by default), wait 5 to 10 minutes for ingestion lag plus the poll, then query Dynatrace, for example in a notebook:
+
+```
+fetch spans, from: now()-30m
+| filter service.name == "copilot-studio-laptop"
+| summarize spans = count(), by: {gen_ai.operation.name, gen_ai.agent.name}
+```
+
+You should see `invoke_agent` roots named after your agent, plus `invoke_workflow` spans for the topics that ran.
+
+Things to know:
+
+- The laptop must stay awake and online. Downtime longer than 25 minutes loses that gap, because Dynatrace silently drops spans older than about 30 to 60 minutes.
+- To start over, delete the cursor file; the next run re-exports the last 25 minutes.
+- If port 8080 is taken, `export BRIDGE_HEALTH_CHECK_PORT=8081`. To leave conversation text out of the export, `export BRIDGE_CAPTURE_CONTENT=false`.
+- To test without any live traffic, replay a file: `python scripts/import_file.py tests/fixtures/live_data_dump.json --export --shift-to-now --include-design-mode`.
+
 ## Deploy to Azure
 
 Who needs which Azure rights, and how to split the work with a platform team: [deploy/azure/WHO-DOES-WHAT.md](deploy/azure/WHO-DOES-WHAT.md). Templates for an always-on Container App or a scheduled Container Apps Job, with a step-by-step CLI install and a troubleshooting table, are in [deploy/azure](deploy/azure/README.md). The Deploy to Azure buttons there only work once this repository and the container image are public. Teams that standardise on Terraform can use the module in [deploy/terraform](deploy/terraform/README.md) (validated, not yet applied).
