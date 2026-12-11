@@ -1,6 +1,6 @@
-<img src="https://r2cdn.perplexity.ai/pplx-full-logo-primary-dark%402x.png" style="height:64px;margin-right:32px"/>
+# Copilot Studio event types in Application Insights
 
-# find docs and a dictionary of all copilot agent event types that can be tracked in  application insights
+> Compiled from Microsoft documentation. The authoritative field catalog for the data this bridge actually consumes is [`copilot-insights-bridge/DATA_SCHEMA.md`](../copilot-insights-bridge/DATA_SCHEMA.md); verify anything here against live data.
 
 You’re looking at two related but slightly different things:
 
@@ -80,10 +80,6 @@ and inspect `customDimensions` to see the full field set per event.
 
 That effectively gives you the live event dictionary for your specific Copilot Studio agent.
 
-If you want, paste a sample `customEvents | take 5` result (JSON) and I can help you turn it into a structured event‑type/field dictionary you can drop straight into internal docs.
-<span style="display:none">[^1_10][^1_11][^1_12][^1_13][^1_14][^1_15][^1_5][^1_6][^1_7][^1_8][^1_9]</span>
-
-<div align="center">⁂</div>
 
 [^1_1]: https://learn.microsoft.com/en-us/microsoft-copilot-studio/advanced-bot-framework-composer-capture-telemetry
 

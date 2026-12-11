@@ -448,7 +448,7 @@ Both target the same `recipient_id`. The bridge captures both as output messages
 
 ### 5.1 AppInsightsEvent (Extraction Model)
 
-**File:** `/Users/richardyoung/Documents/msft-copilot-integration/copilot-insights-bridge/src/extraction/models.py`
+**File:** `copilot-insights-bridge/src/extraction/models.py`
 
 Pydantic model that normalizes raw App Insights query rows. Handles:
 - `customDimensions` arriving as JSON string or dict
@@ -516,7 +516,7 @@ class AppInsightsEvent(BaseModel):
 
 ### 5.2 SpanNode (Reconstruction Model)
 
-**File:** `/Users/richardyoung/Documents/msft-copilot-integration/copilot-insights-bridge/src/reconstruction/span_models.py`
+**File:** `copilot-insights-bridge/src/reconstruction/span_models.py`
 
 Internal tree node representing a logical span derived from one or more App Insights events.
 
@@ -555,7 +555,7 @@ class SpanNode:
 
 ## 6. Trace Tree Reconstruction
 
-**File:** `/Users/richardyoung/Documents/msft-copilot-integration/copilot-insights-bridge/src/reconstruction/tree_builder.py`
+**File:** `copilot-insights-bridge/src/reconstruction/tree_builder.py`
 
 ### 6.1 Processing Pipeline
 
@@ -651,7 +651,7 @@ After tree construction:
 
 ## 7. OpenInference Attribute Mapping
 
-**File:** `/Users/richardyoung/Documents/msft-copilot-integration/copilot-insights-bridge/src/transformation/mapper.py`
+**File:** `copilot-insights-bridge/src/transformation/mapper.py`
 
 ### 7.1 Core Attribute Mapping
 
@@ -738,7 +738,7 @@ Note: Token counts are not available in the current Copilot Studio telemetry. Th
 
 ## 8. OTel Span Export
 
-**File:** `/Users/richardyoung/Documents/msft-copilot-integration/copilot-insights-bridge/src/export/span_builder.py`
+**File:** `copilot-insights-bridge/src/export/span_builder.py`
 
 ### 8.1 Span Builder Architecture
 
