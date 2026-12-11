@@ -1,0 +1,722 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "_generator": {
+      "name": "bicep",
+      "version": "0.49.2.45890",
+      "templateHash": "2654779741120411887"
+    }
+  },
+  "parameters": {
+    "appInsightsResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Resource ID of the workspace-based Application Insights resource the Copilot Studio agent(s) write to."
+      }
+    },
+    "dynatraceEndpoint": {
+      "type": "string",
+      "metadata": {
+        "description": "Dynatrace environment URL on the .live. host, no path. Example: https://abc12345.live.dynatrace.com"
+      }
+    },
+    "dynatraceApiToken": {
+      "type": "securestring",
+      "metadata": {
+        "description": "Dynatrace ingest token. Platform token dt0s16.* (scope openpipeline:traces:ingest) or access token dt0c01.* (scope openTelemetryTrace.ingest)."
+      }
+    },
+    "image": {
+      "type": "string",
+      "defaultValue": "ghcr.io/fjghumphries/copilot-studio-otel-bridge:latest",
+      "metadata": {
+        "description": "Container image. Pin a version tag in production."
+      }
+    },
+    "assignMonitoringReader": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Grant the bridge Monitoring Reader on the App Insights resource. Needs Owner or User Access Administrator on that resource. Turn off and run the az command from the outputs if you lack it."
+      }
+    },
+    "excludeDesignMode": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Drop Copilot Studio test-canvas traffic (DesignMode=True). Set false to see test conversations."
+      }
+    },
+    "captureContent": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Export prompts and responses. They are not redacted by the bridge; filter downstream (OpenPipeline or a Collector)."
+      }
+    },
+    "serviceName": {
+      "type": "string",
+      "defaultValue": "copilot-studio",
+      "metadata": {
+        "description": "service.name on exported spans."
+      }
+    },
+    "agentName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Fallback agent name when App Insights carries none. Leave empty normally."
+      }
+    },
+    "pollIntervalMinutes": {
+      "type": "int",
+      "defaultValue": 5
+    },
+    "enableArize": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Also send to Arize AX. Needs the two Arize values below."
+      }
+    },
+    "arizeSpaceId": {
+      "type": "string",
+      "defaultValue": ""
+    },
+    "arizeApiKey": {
+      "type": "securestring",
+      "defaultValue": ""
+    },
+    "arizeProjectName": {
+      "type": "string",
+      "defaultValue": "copilot-studio"
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]"
+    },
+    "namePrefix": {
+      "type": "string",
+      "defaultValue": "cstudiobr",
+      "minLength": 3,
+      "maxLength": 12,
+      "metadata": {
+        "description": "Lowercase letters and digits. Used to name resources."
+      }
+    }
+  },
+  "variables": {
+    "suffix": "[uniqueString(resourceGroup().id)]",
+    "storageAccountName": "[take(format('{0}{1}', parameters('namePrefix'), variables('suffix')), 24)]",
+    "aiParts": "[split(parameters('appInsightsResourceId'), '/')]",
+    "aiSubscription": "[variables('aiParts')[2]]",
+    "aiResourceGroup": "[variables('aiParts')[4]]",
+    "aiName": "[last(variables('aiParts'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "storage",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "accountName": {
+            "value": "[variables('storageAccountName')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "16973008470025869437"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "accountName": {
+              "type": "string"
+            },
+            "shareName": {
+              "type": "string",
+              "defaultValue": "bridge-state"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Storage/storageAccounts",
+              "apiVersion": "2023-05-01",
+              "name": "[parameters('accountName')]",
+              "location": "[parameters('location')]",
+              "sku": {
+                "name": "Standard_LRS"
+              },
+              "kind": "StorageV2",
+              "properties": {
+                "minimumTlsVersion": "TLS1_2",
+                "allowBlobPublicAccess": false,
+                "supportsHttpsTrafficOnly": true,
+                "allowSharedKeyAccess": true
+              }
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/fileServices",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}/{1}', parameters('accountName'), 'default')]",
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts', parameters('accountName'))]"
+              ]
+            },
+            {
+              "type": "Microsoft.Storage/storageAccounts/fileServices/shares",
+              "apiVersion": "2023-05-01",
+              "name": "[format('{0}/{1}/{2}', parameters('accountName'), 'default', parameters('shareName'))]",
+              "properties": {
+                "shareQuota": 1,
+                "enabledProtocols": "SMB"
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.Storage/storageAccounts/fileServices', parameters('accountName'), 'default')]"
+              ]
+            }
+          ],
+          "outputs": {
+            "accountName": {
+              "type": "string",
+              "value": "[parameters('accountName')]"
+            },
+            "shareName": {
+              "type": "string",
+              "value": "[parameters('shareName')]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "environment",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "name": {
+            "value": "[format('{0}-env', parameters('namePrefix'))]"
+          },
+          "storageAccountName": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'storage'), '2025-04-01').outputs.accountName.value]"
+          },
+          "shareName": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'storage'), '2025-04-01').outputs.shareName.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "9663035841792228716"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "storageAccountName": {
+              "type": "string"
+            },
+            "shareName": {
+              "type": "string"
+            },
+            "storageLinkName": {
+              "type": "string",
+              "defaultValue": "bridgestate"
+            }
+          },
+          "resources": [
+            {
+              "type": "Microsoft.OperationalInsights/workspaces",
+              "apiVersion": "2023-09-01",
+              "name": "[format('{0}-logs', parameters('name'))]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "sku": {
+                  "name": "PerGB2018"
+                },
+                "retentionInDays": 30
+              }
+            },
+            {
+              "type": "Microsoft.App/managedEnvironments",
+              "apiVersion": "2024-03-01",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "properties": {
+                "appLogsConfiguration": {
+                  "destination": "log-analytics",
+                  "logAnalyticsConfiguration": {
+                    "customerId": "[reference(resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs', parameters('name'))), '2023-09-01').customerId]",
+                    "sharedKey": "[listKeys(resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs', parameters('name'))), '2023-09-01').primarySharedKey]"
+                  }
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.OperationalInsights/workspaces', format('{0}-logs', parameters('name')))]"
+              ]
+            },
+            {
+              "type": "Microsoft.App/managedEnvironments/storages",
+              "apiVersion": "2024-03-01",
+              "name": "[format('{0}/{1}', parameters('name'), parameters('storageLinkName'))]",
+              "properties": {
+                "azureFile": {
+                  "accountName": "[parameters('storageAccountName')]",
+                  "accountKey": "[listKeys(resourceId('Microsoft.Storage/storageAccounts', parameters('storageAccountName')), '2023-05-01').keys[0].value]",
+                  "shareName": "[parameters('shareName')]",
+                  "accessMode": "ReadWrite"
+                }
+              },
+              "dependsOn": [
+                "[resourceId('Microsoft.App/managedEnvironments', parameters('name'))]"
+              ]
+            }
+          ],
+          "outputs": {
+            "environmentId": {
+              "type": "string",
+              "value": "[resourceId('Microsoft.App/managedEnvironments', parameters('name'))]"
+            },
+            "storageLinkName": {
+              "type": "string",
+              "value": "[parameters('storageLinkName')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'storage')]"
+      ]
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "config",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "appInsightsResourceId": {
+            "value": "[parameters('appInsightsResourceId')]"
+          },
+          "dynatraceEndpoint": {
+            "value": "[parameters('dynatraceEndpoint')]"
+          },
+          "serviceName": {
+            "value": "[parameters('serviceName')]"
+          },
+          "agentName": {
+            "value": "[parameters('agentName')]"
+          },
+          "excludeDesignMode": {
+            "value": "[parameters('excludeDesignMode')]"
+          },
+          "captureContent": {
+            "value": "[parameters('captureContent')]"
+          },
+          "pollIntervalMinutes": {
+            "value": "[parameters('pollIntervalMinutes')]"
+          },
+          "arizeEnabled": {
+            "value": "[parameters('enableArize')]"
+          },
+          "arizeSpaceId": {
+            "value": "[parameters('arizeSpaceId')]"
+          },
+          "arizeProjectName": {
+            "value": "[parameters('arizeProjectName')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "1485582417932546040"
+            }
+          },
+          "parameters": {
+            "appInsightsResourceId": {
+              "type": "string",
+              "metadata": {
+                "description": "App Insights resource ID the bridge reads from."
+              }
+            },
+            "dynatraceEndpoint": {
+              "type": "string"
+            },
+            "serviceName": {
+              "type": "string"
+            },
+            "agentName": {
+              "type": "string"
+            },
+            "excludeDesignMode": {
+              "type": "bool"
+            },
+            "captureContent": {
+              "type": "bool"
+            },
+            "pollIntervalMinutes": {
+              "type": "int"
+            },
+            "arizeEnabled": {
+              "type": "bool"
+            },
+            "arizeSpaceId": {
+              "type": "string"
+            },
+            "arizeProjectName": {
+              "type": "string"
+            },
+            "statePath": {
+              "type": "string",
+              "defaultValue": "/state",
+              "metadata": {
+                "description": "Folder the Azure Files share is mounted on."
+              }
+            }
+          },
+          "variables": {
+            "baseEnv": [
+              {
+                "name": "BRIDGE_APPINSIGHTS_RESOURCE_ID",
+                "value": "[parameters('appInsightsResourceId')]"
+              },
+              {
+                "name": "BRIDGE_DT_ENDPOINT",
+                "value": "[parameters('dynatraceEndpoint')]"
+              },
+              {
+                "name": "BRIDGE_DT_API_TOKEN",
+                "secretRef": "dt-api-token"
+              },
+              {
+                "name": "BRIDGE_CURSOR_PATH",
+                "value": "[format('{0}/.bridge_cursor.json', parameters('statePath'))]"
+              },
+              {
+                "name": "BRIDGE_SERVICE_NAME",
+                "value": "[parameters('serviceName')]"
+              },
+              {
+                "name": "BRIDGE_EXCLUDE_DESIGN_MODE",
+                "value": "[string(parameters('excludeDesignMode'))]"
+              },
+              {
+                "name": "BRIDGE_CAPTURE_CONTENT",
+                "value": "[string(parameters('captureContent'))]"
+              },
+              {
+                "name": "BRIDGE_POLL_INTERVAL_MINUTES",
+                "value": "[string(parameters('pollIntervalMinutes'))]"
+              },
+              {
+                "name": "BRIDGE_LOG_FORMAT",
+                "value": "json"
+              }
+            ],
+            "agentEnv": "[if(empty(parameters('agentName')), createArray(), createArray(createObject('name', 'BRIDGE_AGENT_NAME', 'value', parameters('agentName'))))]",
+            "arizeEnv": "[if(not(parameters('arizeEnabled')), createArray(), createArray(createObject('name', 'BRIDGE_ARIZE_SPACE_ID', 'value', parameters('arizeSpaceId')), createObject('name', 'BRIDGE_ARIZE_API_KEY', 'secretRef', 'arize-api-key'), createObject('name', 'BRIDGE_ARIZE_PROJECT_NAME', 'value', parameters('arizeProjectName'))))]"
+          },
+          "resources": [],
+          "outputs": {
+            "env": {
+              "type": "array",
+              "value": "[concat(variables('baseEnv'), variables('agentEnv'), variables('arizeEnv'))]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "app",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "location": {
+            "value": "[parameters('location')]"
+          },
+          "name": {
+            "value": "[format('{0}-bridge', parameters('namePrefix'))]"
+          },
+          "environmentId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'environment'), '2025-04-01').outputs.environmentId.value]"
+          },
+          "storageLinkName": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'environment'), '2025-04-01').outputs.storageLinkName.value]"
+          },
+          "image": {
+            "value": "[parameters('image')]"
+          },
+          "env": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'config'), '2025-04-01').outputs.env.value]"
+          },
+          "dynatraceApiToken": {
+            "value": "[parameters('dynatraceApiToken')]"
+          },
+          "arizeApiKey": {
+            "value": "[parameters('arizeApiKey')]"
+          },
+          "arizeEnabled": {
+            "value": "[parameters('enableArize')]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "5497676808193975032"
+            }
+          },
+          "parameters": {
+            "location": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "environmentId": {
+              "type": "string"
+            },
+            "storageLinkName": {
+              "type": "string"
+            },
+            "image": {
+              "type": "string"
+            },
+            "env": {
+              "type": "array"
+            },
+            "dynatraceApiToken": {
+              "type": "securestring"
+            },
+            "arizeApiKey": {
+              "type": "securestring",
+              "defaultValue": ""
+            },
+            "arizeEnabled": {
+              "type": "bool",
+              "defaultValue": false
+            }
+          },
+          "variables": {
+            "secrets": "[concat(createArray(createObject('name', 'dt-api-token', 'value', parameters('dynatraceApiToken'))), if(parameters('arizeEnabled'), createArray(createObject('name', 'arize-api-key', 'value', parameters('arizeApiKey'))), createArray()))]"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.App/containerApps",
+              "apiVersion": "2024-03-01",
+              "name": "[parameters('name')]",
+              "location": "[parameters('location')]",
+              "identity": {
+                "type": "SystemAssigned"
+              },
+              "properties": {
+                "managedEnvironmentId": "[parameters('environmentId')]",
+                "configuration": {
+                  "activeRevisionsMode": "Single",
+                  "ingress": {
+                    "external": false,
+                    "targetPort": 8080,
+                    "transport": "http"
+                  },
+                  "secrets": "[variables('secrets')]"
+                },
+                "template": {
+                  "containers": [
+                    {
+                      "name": "bridge",
+                      "image": "[parameters('image')]",
+                      "env": "[parameters('env')]",
+                      "resources": {
+                        "cpu": "[json('0.25')]",
+                        "memory": "0.5Gi"
+                      },
+                      "volumeMounts": [
+                        {
+                          "volumeName": "state",
+                          "mountPath": "/state"
+                        }
+                      ],
+                      "probes": [
+                        {
+                          "type": "Startup",
+                          "httpGet": {
+                            "path": "/ready",
+                            "port": 8080
+                          },
+                          "periodSeconds": 10,
+                          "failureThreshold": 60,
+                          "timeoutSeconds": 5
+                        },
+                        {
+                          "type": "Liveness",
+                          "httpGet": {
+                            "path": "/health",
+                            "port": 8080
+                          },
+                          "periodSeconds": 30,
+                          "failureThreshold": 3,
+                          "timeoutSeconds": 5
+                        }
+                      ]
+                    }
+                  ],
+                  "volumes": [
+                    {
+                      "name": "state",
+                      "storageType": "AzureFile",
+                      "storageName": "[parameters('storageLinkName')]",
+                      "mountOptions": "uid=0,gid=0,dir_mode=0700,file_mode=0600,nobrl"
+                    }
+                  ],
+                  "scale": {
+                    "minReplicas": 1,
+                    "maxReplicas": 1
+                  }
+                }
+              }
+            }
+          ],
+          "outputs": {
+            "principalId": {
+              "type": "string",
+              "value": "[reference(resourceId('Microsoft.App/containerApps', parameters('name')), '2024-03-01', 'full').identity.principalId]"
+            },
+            "appName": {
+              "type": "string",
+              "value": "[parameters('name')]"
+            }
+          }
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'config')]",
+        "[resourceId('Microsoft.Resources/deployments', 'environment')]"
+      ]
+    },
+    {
+      "condition": "[parameters('assignMonitoringReader')]",
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "role",
+      "subscriptionId": "[variables('aiSubscription')]",
+      "resourceGroup": "[variables('aiResourceGroup')]",
+      "properties": {
+        "expressionEvaluationOptions": {
+          "scope": "inner"
+        },
+        "mode": "Incremental",
+        "parameters": {
+          "appInsightsName": {
+            "value": "[variables('aiName')]"
+          },
+          "principalId": {
+            "value": "[reference(resourceId('Microsoft.Resources/deployments', 'app'), '2025-04-01').outputs.principalId.value]"
+          }
+        },
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "_generator": {
+              "name": "bicep",
+              "version": "0.49.2.45890",
+              "templateHash": "5682013861875916759"
+            }
+          },
+          "parameters": {
+            "appInsightsName": {
+              "type": "string"
+            },
+            "principalId": {
+              "type": "string"
+            }
+          },
+          "variables": {
+            "monitoringReaderId": "43d0d8ad-25c7-4714-9337-8ba259a9fe05"
+          },
+          "resources": [
+            {
+              "type": "Microsoft.Authorization/roleAssignments",
+              "apiVersion": "2022-04-01",
+              "scope": "[resourceId('Microsoft.Insights/components', parameters('appInsightsName'))]",
+              "name": "[guid(resourceId('Microsoft.Insights/components', parameters('appInsightsName')), parameters('principalId'), variables('monitoringReaderId'))]",
+              "properties": {
+                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('monitoringReaderId'))]",
+                "principalId": "[parameters('principalId')]",
+                "principalType": "ServicePrincipal"
+              }
+            }
+          ]
+        }
+      },
+      "dependsOn": [
+        "[resourceId('Microsoft.Resources/deployments', 'app')]"
+      ]
+    }
+  ],
+  "outputs": {
+    "appName": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'app'), '2025-04-01').outputs.appName.value]"
+    },
+    "principalId": {
+      "type": "string",
+      "value": "[reference(resourceId('Microsoft.Resources/deployments', 'app'), '2025-04-01').outputs.principalId.value]"
+    },
+    "grantRoleCommand": {
+      "type": "string",
+      "value": "[format('az role assignment create --assignee-object-id {0} --assignee-principal-type ServicePrincipal --role \"Monitoring Reader\" --scope {1}', reference(resourceId('Microsoft.Resources/deployments', 'app'), '2025-04-01').outputs.principalId.value, parameters('appInsightsResourceId'))]"
+    },
+    "logsCommand": {
+      "type": "string",
+      "value": "[format('az containerapp logs show --name {0} --resource-group {1} --follow', reference(resourceId('Microsoft.Resources/deployments', 'app'), '2025-04-01').outputs.appName.value, resourceGroup().name)]"
+    }
+  }
+}

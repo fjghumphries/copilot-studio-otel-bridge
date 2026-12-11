@@ -268,7 +268,7 @@ Things that follow from that:
 4. Test `SEMCONV=genai` alone against Arize (§3.1). If it renders, make it the default.
 5. Run the continuous bridge against a real App Insights resource.
 
-**Phase 4 — Azure deployment assets**
+**Phase 4 — Azure deployment assets** — ✅ **authored 2026-12-11, validated but not deployed.** `deploy/azure/` has `main.bicep` (always-on) and `main.job.bicep` (scheduled) over shared modules (storage, environment, app, job, role, config), compiled `azuredeploy.json` / `azuredeploy.job.json`, and a README. Both compiled templates pass `az bicep lint` and `az deployment group validate` (preflight only, nothing created). Added `.github/workflows/ci.yml` (tests, plus a check that the committed ARM JSON matches a fresh compile) and `release-image.yml` (GHCR on `v*` tags), a `.dockerignore`, and a tidier Dockerfile. Deviations: **no `azure.yaml`/`azd up`** (it would need a registry and an untested service mapping; the CLI path in the README covers developers); the role assignment defaults to **on** and works across resource groups; the cursor mount uses `uid=0,nobrl` mount options and the container stays root. Unverified until Phase 5: a real deployment, Monitoring Reader sufficiency, `os.replace` on Azure Files, the 10-minute startup probe, and the image build (no Docker locally).
 1. Bicep modules per §4.2 under `deploy/azure/` (layout in §4.5); compile `azuredeploy.json` in CI. The repo goes public, or the template moves to a public blob, before the button is announced.
 2. "Deploy to Azure" button in the README; second template for the scheduled-job variant.
 3. Publish the image to GHCR from CI.

@@ -1,5 +1,9 @@
 > **Work in progress.** This repository is derived from [Arize-ai/msft-copilot-integration](https://github.com/Arize-ai/msft-copilot-integration) (see [NOTICE.md](NOTICE.md)) and is being extended to export to Dynatrace over OTLP with the OpenTelemetry `gen_ai.*` conventions, plus Azure deployment assets. The text below still describes the original Arize-only behaviour. Plan: [docs/ADAPTATION_PLAN.md](docs/ADAPTATION_PLAN.md).
 
+## Deploy to Azure
+
+Bicep templates for an always-on Container App or a scheduled job are in [deploy/azure](deploy/azure/README.md), with Deploy to Azure buttons (they work once this repository and the container image are public).
+
 # Microsoft Copilot Studio → Arize AX Integration
 
 Export Microsoft Copilot Studio telemetry to Arize AX as OpenTelemetry/OpenInference spans for AI observability.

@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: copilot-insights-bridge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ".[dev]"
+      - run: python -m pytest -q tests
+
+  arm-template-in-sync:
+    # The Deploy to Azure button uses the compiled JSON. Fail if it drifts from the Bicep.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Bicep
+        working-directory: deploy/azure
+        run: |
+          az bicep install
+          az bicep lint --file main.bicep
+          az bicep lint --file main.job.bicep
+          az bicep build --file main.bicep --outfile azuredeploy.json
+          az bicep build --file main.job.bicep --outfile azuredeploy.job.json
+      - name: Fail if the committed ARM templates differ
+        run: git diff --exit-code -- deploy/azure

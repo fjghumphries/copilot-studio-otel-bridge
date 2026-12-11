@@ -1,0 +1,10 @@
+build/
+*.egg-info/
+**/__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.env
+.bridge_cursor.json
+tests/
+scripts/
