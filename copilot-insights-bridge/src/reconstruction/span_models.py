@@ -48,4 +48,9 @@ class SpanNode:
     is_system_topic: bool = False
     design_mode: bool = False
     summary: Optional[str] = None
+    # Agent identity, resolved once per conversation and stamped on its spans.
+    agent_name: Optional[str] = None
+    agent_id: Optional[str] = None
+    agent_version: Optional[str] = None
+    agent_schema_name: Optional[str] = None
     raw_events: list[Any] = field(default_factory=list)

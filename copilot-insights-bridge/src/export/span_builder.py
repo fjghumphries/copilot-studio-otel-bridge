@@ -41,6 +41,7 @@ class SpanBuilder:
         self,
         root: SpanNode,
         attributes_map: Callable[[SpanNode], dict[str, Any]],
+        name_map: Callable[[SpanNode], str] | None = None,
     ) -> None:
         """Walk *root* depth-first and emit an OTel span for every node.
 
@@ -48,10 +49,14 @@ class SpanBuilder:
             root: Root of the span tree to export.
             attributes_map: Callable that converts a ``SpanNode`` into a flat
                 dict of span attributes.
+            name_map: Optional callable giving the span name for a node
+                (defaults to ``node.name``).
         """
         # Create root span without a parent context so it becomes a true root.
         # The SDK assigns a random trace_id; children inherit it via parent linkage.
-        self._build_span(root, trace_id=None, parent_span_id=0, attributes_map=attributes_map)
+        self._build_span(
+            root, trace_id=None, parent_span_id=0, attributes_map=attributes_map, name_map=name_map
+        )
 
     def _build_span(
         self,
@@ -59,6 +64,7 @@ class SpanBuilder:
         trace_id: int | None,
         parent_span_id: int,
         attributes_map: Callable[[SpanNode], dict[str, Any]],
+        name_map: Callable[[SpanNode], str] | None = None,
     ) -> None:
         if parent_span_id and trace_id:
             # Child span: link to parent via context so it shares the trace_id.
@@ -70,7 +76,7 @@ class SpanBuilder:
         mapped_attrs = attributes_map(node)
 
         span = self._tracer.start_span(
-            name=node.name,
+            name=name_map(node) if name_map else node.name,
             context=parent_ctx,
             attributes=mapped_attrs,
             start_time=_dt_to_ns(node.start_time),
@@ -78,7 +84,10 @@ class SpanBuilder:
 
         # Record errors as exception events and set status.
         for error in node.errors:
-            span.add_event("exception", {"exception.type": error, "exception.message": error})
+            span.add_event(
+                "exception",
+                {"exception.type": "CopilotStudioError", "exception.message": error},
+            )
         if node.errors:
             span.set_status(StatusCode.ERROR, node.errors[0])
 
@@ -92,7 +101,11 @@ class SpanBuilder:
         # Recurse into children with the current span as parent.
         for child in node.children:
             self._build_span(
-                child, actual_trace_id, parent_span_id=actual_span_id, attributes_map=attributes_map
+                child,
+                actual_trace_id,
+                parent_span_id=actual_span_id,
+                attributes_map=attributes_map,
+                name_map=name_map,
             )
 
     @staticmethod

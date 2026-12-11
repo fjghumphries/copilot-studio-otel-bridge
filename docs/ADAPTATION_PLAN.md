@@ -244,7 +244,7 @@ Things that follow from that:
 5. **Test the historical-span question explicitly** (§2): export one span dated 7 days back and one dated 90 days back, then query for both. This decides whether the file-import path needs `--shift-to-now` permanently.
 6. **Inspect the real App Insights resource** (read-only KQL): confirm it is workspace-based; list `customDimensions` keys and top-level columns; count distinct `recipientName`/`recipientId` per channel; check for a `BotId` key.
 
-**Phase 1 — Mapper** (pure code, fully unit-testable)
+**Phase 1 — Mapper** (pure code, fully unit-testable) — ✅ **done 2026-12-11**, 195 tests pass. Not yet wired into `main.py` or the import script (that is Phase 2). Deviations from the list below: step 1 needs no persisted conversation→agent cache because `cloud_RoleInstance` is on every event (§3.4); the two-agent fixture is built inline in `tests/test_genai_mapper.py`; `SpanBuilder` gained an optional `name_map` so span names can come from the mapper; `exception.type` is now `CopilotStudioError` with the text in `exception.message`, and `error.type` is set by `GenAIMapper`. `gen_ai.output.messages` omits `finish_reason` (Copilot Studio supplies none; not fabricated).
 1. Reconstruction: add `agent_name`/`agent_id` to `SpanNode`, filled from `BotMessageReceived.recipient_*` across the conversation. Add the persisted conversation→agent cache. New fixture: two agents, interleaved conversations, one conversation missing its first event.
 2. `transformation/genai_mapper.py` + a shared `BaseMapper` interface.
 3. Composite mapper for `SEMCONV=both`.
