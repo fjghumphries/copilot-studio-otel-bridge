@@ -42,6 +42,26 @@ OP_CHAT = "chat"
 DEFAULT_PROVIDER = "microsoft.copilot_studio"
 
 
+# TopicAction kinds that call something outside the topic (connector, flow,
+# HTTP, AI Builder model, external agent...).  Everything else under TopicAction
+# is dialog flow control (Question, SendActivity, ConditionGroup, BeginDialog...).
+_TOOL_KIND_PREFIXES = ("Invoke", "HttpRequest")
+
+
+def is_tool_call(node: SpanNode) -> bool:
+    """True if a TOOL node is a real tool call rather than dialog flow control.
+
+    ``Action`` events are tool calls.  ``TopicAction`` nodes are only tool calls
+    for the invoke-style kinds above.  Nodes with no recorded provenance (built
+    by hand, e.g. in tests) are treated as tool calls.
+    """
+    if node.span_kind != SpanKind.TOOL:
+        return False
+    if node.action_event is None or node.action_event == "Action":
+        return True
+    return (node.action_kind or "").startswith(_TOOL_KIND_PREFIXES)
+
+
 def _is_sub_agent(node: SpanNode) -> bool:
     return node.span_kind == SpanKind.LLM and (
         node.agent_type is not None or node.name == "AgentCall"
@@ -78,7 +98,8 @@ class GenAIMapper:
         if node.span_kind == SpanKind.AGENT:
             return OP_INVOKE_AGENT
         if node.span_kind == SpanKind.TOOL:
-            return OP_EXECUTE_TOOL
+            # Dialog flow control stays a plain span (no operation name).
+            return OP_EXECUTE_TOOL if is_tool_call(node) else None
         if node.span_kind == SpanKind.LLM:
             return OP_INVOKE_AGENT if _is_sub_agent(node) else OP_CHAT
         if node.span_kind == SpanKind.CHAIN and node.topic_name is not None:
@@ -136,7 +157,9 @@ class GenAIMapper:
                 attrs[TOOL_CALL_ID] = node.action_id
 
         # -- Content (opt-in in the spec; ON by default here, filtered downstream) --
-        if self._capture_content:
+        # Plain spans (message envelopes, flow-control steps) carry no content:
+        # the turn's input and output live on the invoke_agent root.
+        if self._capture_content and op is not None:
             self._add_content(attrs, node, op)
 
         # -- Errors --
@@ -177,6 +200,7 @@ class GenAIMapper:
             "copilot.topic_name": node.topic_name,
             "copilot.topic_id": node.topic_id,
             "copilot.action_id": node.action_id,
+            "copilot.action_kind": node.action_kind,
             "copilot.agent_type": node.agent_type,
             "copilot.agent.schema_name": node.agent_schema_name,
             "copilot.summary": node.summary,

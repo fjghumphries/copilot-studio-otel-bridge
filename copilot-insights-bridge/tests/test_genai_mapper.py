@@ -298,3 +298,63 @@ class TestQueryProjectsAgentColumns:
         q = build_custom_events_query(T0, T0 + timedelta(minutes=5))
         for col in ("cloud_RoleName", "cloud_RoleInstance", "application_Version"):
             assert col in q
+
+
+class TestToolVersusFlowControl:
+    def setup_method(self) -> None:
+        self.m = GenAIMapper()
+
+    @staticmethod
+    def _tool(event: str, kind: str | None) -> SpanNode:
+        return _node(span_kind=SpanKind.TOOL, name=kind or "x", tool_name=kind,
+                     action_event=event, action_kind=kind, input_messages=["text"])
+
+    def test_topic_flow_control_is_not_a_tool(self) -> None:
+        for kind in ("Question", "SendActivity", "ConditionGroup", "CSATQuestion",
+                     "BeginDialog", "CancelAllDialogs", "EndConversation"):
+            n = self._tool("TopicAction", kind)
+            a = self.m.map_attributes(n)
+            assert "gen_ai.operation.name" not in a, kind
+            assert "gen_ai.tool.name" not in a, kind
+            assert not [k for k in a if "messages" in k or "arguments" in k], kind
+            assert a["copilot.action_kind"] == kind
+            assert self.m.span_name(n) == kind
+
+    def test_action_event_is_a_tool(self) -> None:
+        n = self._tool("Action", "BookMeetingRoom")
+        assert self.m.map_attributes(n)["gen_ai.operation.name"] == "execute_tool"
+        assert self.m.span_name(n) == "execute_tool BookMeetingRoom"
+
+    def test_invoke_style_topic_actions_are_tools(self) -> None:
+        for kind in ("InvokeFlowAction", "InvokeConnectorAction", "HttpRequestAction",
+                     "InvokeAIBuilderModelAction"):
+            a = self.m.map_attributes(self._tool("TopicAction", kind))
+            assert a["gen_ai.operation.name"] == "execute_tool", kind
+            assert a["gen_ai.tool.name"] == kind
+
+    def test_plain_spans_keep_agent_attribution(self) -> None:
+        n = self._tool("TopicAction", "Question")
+        n.agent_name = "A"
+        assert self.m.map_attributes(n)["gen_ai.agent.name"] == "A"
+
+    def test_openinference_still_marks_all_as_tool(self) -> None:
+        # No behaviour change for existing Arize users.
+        n = self._tool("TopicAction", "Question")
+        assert OpenInferenceMapper().map_attributes(n)["openinference.span.kind"] == "TOOL"
+
+    def test_reconstruction_records_provenance(self, fixture_dir) -> None:
+        from src.extraction.loader import load_events_from_file
+
+        events = load_events_from_file(fixture_dir / "live_data_dump.json")
+        tools = [n for r in TraceTreeBuilder().build_trees(events) for n in _walk(r)
+                 if n.span_kind == SpanKind.TOOL]
+        assert tools and all(n.action_event == "TopicAction" for n in tools)
+        ops = [self.m.map_attributes(n).get("gen_ai.operation.name") for n in tools]
+        assert "execute_tool" not in ops  # this dump has only flow-control actions
+
+        events = load_events_from_file(fixture_dir / "multi_topic_conversation.json")
+        tools = [n for r in TraceTreeBuilder().build_trees(events) for n in _walk(r)
+                 if n.span_kind == SpanKind.TOOL]
+        names = {n.tool_name for n in tools
+                 if self.m.map_attributes(n).get("gen_ai.operation.name") == "execute_tool"}
+        assert {"GetCalendarEvents", "BookMeetingRoom"} <= names

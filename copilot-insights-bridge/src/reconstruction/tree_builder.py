@@ -480,6 +480,8 @@ class TraceTreeBuilder:
                     topic_name=window.topic_name,
                     topic_id=window.topic_id,
                     tool_name=tool_name,
+                    action_event=event.name,
+                    action_kind=event.kind,
                     action_id=event.action_id,
                     raw_events=[event],
                 )
@@ -598,6 +600,8 @@ class TraceTreeBuilder:
                     topic_name=window.topic_name,
                     topic_id=window.topic_id,
                     tool_name=tool_name,
+                    action_event=event.name,
+                    action_kind=event.kind,
                     raw_events=[event],
                 )
                 if event.text:
