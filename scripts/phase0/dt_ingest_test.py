@@ -7,6 +7,8 @@ start times from "now" back to 90 days ago, then prints the DQL to check which o
     export DT_API_TOKEN=...                                     # never pass on the command line
     python scripts/phase0/dt_ingest_test.py
 
+Optional: PHASE0_AGES="30m,1h,3h,6h,12h,24h" probes other ages (a "now" control is always added).
+
 Token scope: openTelemetryTrace.ingest (classic dt0c01.*) or openpipeline:traces:ingest
 (platform dt0s16.*). The auth scheme is chosen from the token prefix. The token is never
 printed or logged.
@@ -31,12 +33,27 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExportResult
 
 SERVICE_NAME = "copilot-bridge-phase0"
 # (label, age in hours). "now" is the control: if it fails, nothing else is meaningful.
-AGES = [("now", 0.1), ("2d", 48), ("7d", 24 * 7), ("30d", 24 * 30), ("90d", 24 * 90)]
+# Override with PHASE0_AGES, e.g. PHASE0_AGES="30m,1h,3h,6h,12h,24h" (units: m, h, d).
+DEFAULT_AGES = [("now", 0.1), ("2d", 48), ("7d", 24 * 7), ("30d", 24 * 30), ("90d", 24 * 90)]
+
+
+def parse_ages(spec: str) -> "list[tuple[str, float]]":
+    units = {"m": 1 / 60, "h": 1.0, "d": 24.0}
+    out: "list[tuple[str, float]]" = [("now", 0.1)]
+    for tok in (s.strip() for s in spec.split(",") if s.strip()):
+        if tok[-1] not in units or not tok[:-1].replace(".", "", 1).isdigit():
+            fail(f"bad PHASE0_AGES entry {tok!r}; use e.g. 30m, 6h, 2d")
+        out.append((tok, float(tok[:-1]) * units[tok[-1]]))
+    return out
+
 
 
 def fail(msg: str) -> "None":
     print(f"ERROR: {msg}", file=sys.stderr)
     sys.exit(2)
+
+
+AGES = parse_ages(os.environ["PHASE0_AGES"]) if os.environ.get("PHASE0_AGES") else DEFAULT_AGES
 
 
 def base_url(raw: str) -> str:

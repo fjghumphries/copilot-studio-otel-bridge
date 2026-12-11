@@ -17,7 +17,7 @@ Scope: the **standard harness** Copilot Studio agent only. Power Apps managed-en
 | Hygiene (Perplexity artifacts, local paths) | ✅ Done. |
 | `.gitignore` | ✅ Fixed: the blanket `*.json` rule would have hidden `deploy/azure/azuredeploy.json`. |
 | Baseline tests | ✅ 168/168 pass on Python 3.14.7. Note: 3 CLI tests in `test_import.py` shell out to a bare `python`, which does not exist on a stock macOS PATH. Fix with `sys.executable` when the script is renamed (Phase 2). |
-| Dynatrace ingest + max-span-age test | ⏳ `scripts/phase0/dt_ingest_test.py` is ready and self-tested against a local receiver. Needs your tenant URL and token. |
+| Dynatrace ingest + max-span-age test | ✅ **First run done (sprint tenant, 2026-12-11).** Platform token (`Bearer`) accepted by `/api/v2/otlp/v1/traces` on the `*.sprint.dynatracelabs.com` host. All 5 spans returned HTTP 200, but **only the 6-minute-old span was stored.** The 2-day and 7-day spans were silently dropped (still absent after 90 s of polling, no clamped copy). 30-day and 90-day spans are untestable here: every spans bucket has 10-day retention. Cutoff is somewhere between 6 min and 48 h; a second run (`PHASE0_AGES="30m,1h,3h,6h,12h,24h"`) pins it down. |
 | App Insights inspection | ⏳ `scripts/phase0/appinsights_inspect.kql` is ready (not executed; needs your resource). |
 
 ## 1. What the source repo does today
@@ -57,6 +57,7 @@ Data facts that shape the design:
 - **Auth header depends on the token type.** Arize's cookbook detects it from the prefix, which is the cleanest rule:
   - `dt0c01.*` (classic access token) → `Authorization: Api-Token <token>`, scope `openTelemetryTrace.ingest`
   - `dt0s16.*` (platform token) → `Authorization: Bearer <token>`, scope `openpipeline:traces:ingest`
+- **Observed: old spans are dropped silently.** On a sprint tenant, spans 2 days and 7 days old got HTTP 200 but were never stored; the 6-minute-old control was. The exact cutoff is being measured (Phase 0). Separately, spans bucket retention (10 days on that tenant) caps how far back anything is queryable.
 - **Limits are undocumented.** Max span age, future-timestamp tolerance, payload size, attribute count and rate limits are not published. A 200 means "received and will be processed", not stored. The max-span-age question matters because this bridge exports reconstructed historical spans — it must be tested, not assumed (§5 Phase 0).
 - Dynatrace GenAI views key on `service.name` (Resource) and span-level `gen_ai.*`. The acceptance contract is `sdk-comparison-baseline.json` in `dynatrace-oss/dynatrace-ai-agent-instrumentation-examples`:
   - requires `gen_ai.provider.name` **or** `gen_ai.system` (prefer `provider.name`)
@@ -296,7 +297,7 @@ Open:
 
 ## 7. Risks
 - `gen_ai.*` conventions are **Development** status and may change. Pin names in one module and test against them.
-- **Max span age at Dynatrace is undocumented.** If old spans are silently dropped, the file-import path depends permanently on `--shift-to-now`. Phase 0 settles it.
+- **Dynatrace silently drops old spans (observed, HTTP 200 returned).** File import therefore needs `--shift-to-now`. More important for the *continuous* bridge: after downtime longer than the cutoff, or with the default `initial_lookback_hours=24`, spans for older events would be lost with no error. Mitigations to design in Phase 2: clamp `initial_lookback_hours` and any catch-up window to the measured cutoff, log/skip events older than it, and surface a counter in `/health`.
 - **Arize HTTP header names conflict across Arize's own docs**, and a wrong header drops spans silently. Verify by querying, not by status code.
 - Dual-write roughly doubles attribute volume; `SEMCONV=genai` is the mitigation.
 - `gen_ai.agent.name` must stay low cardinality. Renames split series; duplicates merge them. The ID is the tie-breaker.
