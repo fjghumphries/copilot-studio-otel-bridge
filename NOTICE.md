@@ -30,6 +30,7 @@ See [`docs/ADAPTATION_PLAN.md`](docs/ADAPTATION_PLAN.md) for the full plan.
 
 ## License status
 
-The upstream repository does not currently publish a license file. This repository therefore
-does not either. It is private while the reuse terms are agreed with the upstream author.
-Do not redistribute it until a license is added.
+The upstream repository does not currently publish a license file, and neither does this one.
+The upstream author (Rich Young, Arize) has agreed to this reuse and suggested contributing the
+changes back. A license will be added here once one is agreed with upstream, so that the two
+repositories stay consistent. Until then, no license is granted beyond what upstream permits.

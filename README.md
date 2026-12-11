@@ -2,7 +2,7 @@
 
 Turns Microsoft Copilot Studio agent telemetry into OpenTelemetry traces and sends them to **Dynatrace** (OTLP, OpenTelemetry `gen_ai.*` semantic conventions) and, optionally, **Arize AX** (OpenInference) or any OTLP endpoint.
 
-> **Status: work in progress, private.** Derived from [Arize-ai/msft-copilot-integration](https://github.com/Arize-ai/msft-copilot-integration) by Rich Young, whose extraction, reconstruction and span-building pipeline this project builds on (see [NOTICE.md](NOTICE.md)). The upstream repository publishes no license, so this repository stays private and must not be redistributed until the reuse terms are agreed. Plan and validation log: [docs/ADAPTATION_PLAN.md](docs/ADAPTATION_PLAN.md).
+> **Status: work in progress.** Derived from [Arize-ai/msft-copilot-integration](https://github.com/Arize-ai/msft-copilot-integration) by Rich Young, whose extraction, reconstruction and span-building pipeline this project builds on (see [NOTICE.md](NOTICE.md)). The upstream author has agreed to this reuse. Neither repository publishes a license file yet; one will be added here once it is agreed with upstream. Plan and validation log: [docs/ADAPTATION_PLAN.md](docs/ADAPTATION_PLAN.md).
 
 **Scope:** standard-harness Copilot Studio agents that send telemetry to Application Insights. Environment-level telemetry for Power Apps managed environments is out of scope.
 
