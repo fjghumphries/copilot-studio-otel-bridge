@@ -8,6 +8,18 @@ Scope: the **standard harness** Copilot Studio agent only. Power Apps managed-en
 
 ---
 
+## Phase 0 status (2026-12-11)
+
+| Item | State |
+|---|---|
+| Private repo `fjghumphries/copilot-studio-otel-bridge`, full 54-commit upstream history | ✅ Done. `upstream` remote points at Arize-ai, push disabled. |
+| Attribution (`NOTICE.md`, README banner), no LICENSE added | ✅ Done. **Still needed:** written OK from Rich Young / Arize and a license. |
+| Hygiene (Perplexity artifacts, local paths) | ✅ Done. |
+| `.gitignore` | ✅ Fixed: the blanket `*.json` rule would have hidden `deploy/azure/azuredeploy.json`. |
+| Baseline tests | ✅ 168/168 pass on Python 3.14.7. Note: 3 CLI tests in `test_import.py` shell out to a bare `python`, which does not exist on a stock macOS PATH. Fix with `sys.executable` when the script is renamed (Phase 2). |
+| Dynatrace ingest + max-span-age test | ⏳ `scripts/phase0/dt_ingest_test.py` is ready and self-tested against a local receiver. Needs your tenant URL and token. |
+| App Insights inspection | ⏳ `scripts/phase0/appinsights_inspect.kql` is ready (not executed; needs your resource). |
+
 ## 1. What the source repo does today
 
 Pipeline: `extraction/` (App Insights KQL) → `reconstruction/` (flat events → `SpanNode` trees) → `transformation/` (OpenInference attrs) → `export/` (OTel SDK spans → Arize).
