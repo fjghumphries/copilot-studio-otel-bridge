@@ -49,3 +49,12 @@ wheels/
 # Local secrets (never commit)
 dynatrace_token
 *.token
+
+# Terraform: state holds secrets in clear text, never commit it
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+*.tfvars
+!*.tfvars.example
+tfplan

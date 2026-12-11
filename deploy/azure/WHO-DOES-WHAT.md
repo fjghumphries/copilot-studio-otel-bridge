@@ -2,6 +2,8 @@
 
 This page is for deciding **who** performs each step. The deployment itself is described in the [deploy README](README.md). Most steps need ordinary rights; **one step needs elevated rights**, and that is usually the reason a request goes to a platform team.
 
+> A Terraform version of the same deployment, with the same split and an `assign_monitoring_reader` switch, is in [../terraform](../terraform/README.md).
+
 ## What is being deployed
 
 A small always-on service (one Azure Container App) that reads a Copilot Studio agent's telemetry from Application Insights and sends it to Dynatrace as OpenTelemetry traces. It runs inside one resource group that is dedicated to it, and it has **read-only** access to one Application Insights resource.

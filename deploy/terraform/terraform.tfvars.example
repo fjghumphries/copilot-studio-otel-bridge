@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars and edit. Do NOT put the Dynatrace token here:
+#   export TF_VAR_dynatrace_api_token='<token>'
+
+app_insights_resource_id = "/subscriptions/<sub-id>/resourceGroups/<rg>/providers/microsoft.insights/components/<name>"
+dynatrace_endpoint       = "https://<env-id>.live.dynatrace.com"
+
+location            = "westeurope"
+resource_group_name = "copilot-bridge-rg"
+# create_resource_group = false   # if the platform team already created it
+
+# assign_monitoring_reader = false  # if you lack Owner / User Access Administrator on App Insights
+# run_mode                 = "scheduled"
+# capture_content          = false
+# image                    = "myacr.azurecr.io/copilot-bridge:v0.1.0"
+# registry_server          = "myacr.azurecr.io"
+# registry_username        = "<user>"
+# (registry_password and arize_api_key via TF_VAR_ environment variables)
