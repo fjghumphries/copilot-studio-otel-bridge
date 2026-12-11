@@ -21,6 +21,7 @@ import os
 import sys
 import time
 import uuid
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
@@ -121,13 +122,18 @@ def main() -> int:
         "\nA 200 only means 'received and will be processed'. Whether each span was STORED is "
         "undocumented -- check with DQL (wait ~1 minute):\n"
     )
-    print(
-        f"""fetch spans, from: now()-100d
-| filter service.name == "{SERVICE_NAME}" and phase0.run_id == "{run_id}"
-| fields start_time, phase0.label, gen_ai.operation.name, gen_ai.agent.name
-| sort start_time desc"""
-    )
-    print("\nExpected if old spans are accepted: 5 rows (now, 2d, 7d, 30d, 90d).")
+    print("One narrow query per span (a single 100-day query would scan far more data):\n")
+    for label, age_h in AGES:
+        start_s = (now_ns - int(age_h * 3600 * 1e9)) / 1e9
+        lo = datetime.fromtimestamp(start_s - 1800, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        hi = datetime.fromtimestamp(start_s + 1800, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        print(
+            f"# {label}\n"
+            f'fetch spans, from: "{lo}", to: "{hi}"\n'
+            f'| filter service.name == "{SERVICE_NAME}" and phase0.run_id == "{run_id}"\n'
+            f"| fields start_time, phase0.label"
+        )
+    print("\nExpected if old spans are accepted: one row from each of the 5 queries.")
     return 0 if ok_all else 1
 
 

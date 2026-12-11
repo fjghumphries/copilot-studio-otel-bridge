@@ -18,16 +18,19 @@ read -s DT_API_TOKEN && export DT_API_TOKEN              # paste token; not echo
 python scripts/phase0/dt_ingest_test.py
 ```
 
-Token scope: `openTelemetryTrace.ingest` for a classic `dt0c01.*` token, or
-`openpipeline:traces:ingest` for a platform `dt0s16.*` token. The script picks `Api-Token` or
-`Bearer` from the prefix.
+Token scope: `openTelemetryTrace.ingest` for a classic `dt0c01.*` token (Access Tokens app >
+Generate new token), or `openpipeline:traces:ingest` for a platform `dt0s16.*` token. The script
+picks `Api-Token` or `Bearer` from the prefix. A `dtctl` OAuth login does **not** carry an ingest
+scope, so it cannot be used for this test.
 
-It sends five spans dated now, 2 days, 7 days, 30 days and 90 days ago, then prints a DQL query.
-Wait about a minute and run it (Notebooks, or `dtctl query '<dql>'`).
+It sends five spans dated now, 2 days, 7 days, 30 days and 90 days ago, then prints **five narrow
+DQL queries**, one per span, each covering a one-hour window around that span. Keep them narrow:
+`fetch spans` bills by bytes scanned, and a single 100-day window can scan a very large amount.
+Wait about a minute, then run each (Notebooks, or `dtctl query '<dql>'`).
 
 | Rows returned | Meaning |
 |---|---|
-| all 5 | Old spans are stored. File import can use original timestamps. |
+| a row for each of the 5 | Old spans are stored. File import can use original timestamps. |
 | `now` and `2d` only (or similar) | There is an age cutoff. Record where it falls. File import keeps `--shift-to-now`. |
 | none | Ingest itself is failing. Check the HTTP result lines and the token scope first. |
 
