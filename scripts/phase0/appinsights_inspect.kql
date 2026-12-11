@@ -1,0 +1,79 @@
+// Phase 0: read-only inspection of the Application Insights resource the bridge will poll.
+// Run each query separately in Azure Portal > Application Insights > Logs.
+// None of these project message text or user IDs, so the results are names and counts only.
+// Do not paste raw customDimensions rows into tickets or chats.
+
+// ---------------------------------------------------------------------------
+// 1. Which event types arrive, and how many?  (expect BotMessageReceived, TopicStart, ...)
+customEvents
+| where timestamp > ago(7d)
+| summarize events = count(), conversations = dcount(tostring(customDimensions["conversationId"])) by name
+| order by events desc
+
+// ---------------------------------------------------------------------------
+// 2. Which customDimensions keys exist? Settles casing (recipientName vs RecipientName)
+//    and whether a BotId / agentId key is present.
+customEvents
+| where timestamp > ago(7d)
+| extend k = bag_keys(customDimensions)
+| mv-expand k to typeof(string)
+| summarize events = count() by k
+| order by events desc
+
+// ---------------------------------------------------------------------------
+// 3. Top-level columns the bridge's query does not project today. cloud_RoleName is a
+//    candidate agent discriminator if it is populated and varies per agent.
+customEvents
+| where timestamp > ago(7d)
+| summarize events = count() by cloud_RoleName, cloud_RoleInstance, application_Version, appId
+| order by events desc
+
+// ---------------------------------------------------------------------------
+// 4. THE KEY ONE: which agents exist, and do their IDs differ per channel?
+//    recipientName/recipientId are only meaningful on BotMessageReceived
+//    (on BotMessageSend they hold the USER).
+customEvents
+| where timestamp > ago(7d) and name == "BotMessageReceived"
+| extend agent_name = coalesce(tostring(customDimensions["recipientName"]), tostring(customDimensions["RecipientName"])),
+         agent_id   = coalesce(tostring(customDimensions["recipientId"]),   tostring(customDimensions["RecipientId"])),
+         channel    = coalesce(tostring(customDimensions["channelId"]),     tostring(customDimensions["ChannelId"]))
+| summarize turns = count(), conversations = dcount(tostring(customDimensions["conversationId"])) by agent_name, agent_id, channel
+| order by agent_name asc, turns desc
+
+// ---------------------------------------------------------------------------
+// 5. Same agent name, multiple IDs?  (>1 means the ID is per-channel, not per-agent)
+customEvents
+| where timestamp > ago(7d) and name == "BotMessageReceived"
+| extend agent_name = coalesce(tostring(customDimensions["recipientName"]), tostring(customDimensions["RecipientName"])),
+         agent_id   = coalesce(tostring(customDimensions["recipientId"]),   tostring(customDimensions["RecipientId"]))
+| extend channel = coalesce(tostring(customDimensions["channelId"]), tostring(customDimensions["ChannelId"]))
+| summarize distinct_ids = dcount(agent_id), distinct_channels = dcount(channel) by agent_name
+| order by distinct_ids desc
+
+// ---------------------------------------------------------------------------
+// 6. Sanity: does any conversation ever contain more than one agent name?
+//    Expect zero rows. A row means grouping by conversation_id alone mixes agents.
+customEvents
+| where timestamp > ago(7d) and name == "BotMessageReceived"
+| extend agent_name = coalesce(tostring(customDimensions["recipientName"]), tostring(customDimensions["RecipientName"]))
+| summarize agents = dcount(agent_name) by conversation = tostring(customDimensions["conversationId"])
+| where agents > 1
+
+// ---------------------------------------------------------------------------
+// 7. Conversations whose first event is NOT a BotMessageReceived (agent name would be missing
+//    for early spans). Gives a feel for how often the conversation->agent cache is needed.
+customEvents
+| where timestamp > ago(7d)
+| extend conversation = tostring(customDimensions["conversationId"])
+| summarize arg_min(timestamp, name) by conversation
+| summarize conversations = count() by first_event_name = name
+| order by conversations desc
+
+// ---------------------------------------------------------------------------
+// 8. Is there an explicit bot/agent id key?  (community sources mention BotId; Microsoft's docs do not)
+customEvents
+| where timestamp > ago(7d)
+| extend b = coalesce(tostring(customDimensions["BotId"]), tostring(customDimensions["botId"]),
+                      tostring(customDimensions["AgentId"]), tostring(customDimensions["agentId"]))
+| where isnotempty(b)
+| summarize events = count() by b
