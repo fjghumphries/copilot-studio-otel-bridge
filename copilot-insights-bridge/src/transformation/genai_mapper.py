@@ -202,7 +202,7 @@ class GenAIMapper:
             "copilot.action_id": node.action_id,
             "copilot.action_kind": node.action_kind,
             "copilot.agent_type": node.agent_type,
-            "copilot.agent.schema_name": node.agent_schema_name,
+            "copilot.agent.recipient_name": node.agent_recipient_name,
             "copilot.summary": node.summary,
         }
         for key, value in optional.items():

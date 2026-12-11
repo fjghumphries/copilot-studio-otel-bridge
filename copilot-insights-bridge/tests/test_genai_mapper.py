@@ -140,11 +140,11 @@ class TestErrorsAndNamespaces:
 
     def test_copilot_attrs_stay_out_of_gen_ai(self) -> None:
         n = _node(topic_name="T", locale="en-US", design_mode=True, is_system_topic=True,
-                  agent_schema_name="cr689_Demo")
+                  agent_recipient_name="cr689_Demo")
         a = GenAIMapper().map_attributes(n)
         assert a["copilot.topic_name"] == "T"
         assert a["copilot.design_mode"] is True
-        assert a["copilot.agent.schema_name"] == "cr689_Demo"
+        assert a["copilot.agent.recipient_name"] == "cr689_Demo"
         assert not [k for k in a if k.startswith("gen_ai.") and "topic" in k]
 
     def test_only_spec_gen_ai_keys(self) -> None:
@@ -232,8 +232,8 @@ class TestAgentAttribution:
                 assert a["gen_ai.agent.name"] == name
                 assert a["gen_ai.agent.id"] == gid
                 assert a["gen_ai.agent.version"] == "64137129"
-        assert by_conv["conv-a"].agent_schema_name == "cr1_alpha"
-        assert by_conv["conv-b"].agent_schema_name == "cr1_beta"
+        assert by_conv["conv-a"].agent_recipient_name == "cr1_alpha"
+        assert by_conv["conv-b"].agent_recipient_name == "cr1_beta"
 
     def test_missing_first_event_still_named_from_role_instance(self) -> None:
         events = _conversation("conv-a", "Agent Alpha", "cr1_alpha", "g-alpha", 0,
@@ -241,7 +241,7 @@ class TestAgentAttribution:
         root = TraceTreeBuilder().build_trees(events)[0]
         assert root.agent_name == "Agent Alpha"
         assert root.agent_id is None  # no BotMessageReceived, so no recipientId
-        assert root.agent_schema_name is None
+        assert root.agent_recipient_name is None
 
     def test_fallback_to_recipient_name_without_role_instance(self) -> None:
         events = _conversation("conv-a", None, "cr1_alpha", "g-alpha", 0)
@@ -358,3 +358,26 @@ class TestToolVersusFlowControl:
         names = {n.tool_name for n in tools
                  if self.m.map_attributes(n).get("gen_ai.operation.name") == "execute_tool"}
         assert {"GetCalendarEvents", "BookMeetingRoom"} <= names
+
+
+class TestAgentIdNormalisation:
+    def test_direct_line_suffix_is_dropped(self) -> None:
+        raw = "60427a23-899e-4597-cfe2-990f958f5a17@FHvqu6ZiuhHlX7zKO4sQZm9f9VY5TBhpOeLhcRH"
+        evs = _conversation("c", "A", "A", "x", 0)
+        evs[0].recipient_id = raw
+        agent_id = TraceTreeBuilder().build_trees(evs)[0].agent_id
+        assert agent_id == "60427a23-899e-4597-cfe2-990f958f5a17"
+
+    def test_test_canvas_form(self) -> None:
+        evs = _conversation("c", "A", "A", "x", 0)
+        evs[0].recipient_id = "Default-env/aa8553e9"
+        assert TraceTreeBuilder().build_trees(evs)[0].agent_id == "aa8553e9"
+
+    def test_azure_sdk_logging_is_quiet(self) -> None:
+        import logging
+
+        from src.logging_config import configure_logging
+
+        configure_logging()
+        assert logging.getLogger("azure.core.pipeline.policies.http_logging_policy") \
+            .getEffectiveLevel() == logging.WARNING

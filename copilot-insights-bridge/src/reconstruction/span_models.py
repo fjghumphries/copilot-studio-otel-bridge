@@ -57,5 +57,5 @@ class SpanNode:
     agent_name: Optional[str] = None
     agent_id: Optional[str] = None
     agent_version: Optional[str] = None
-    agent_schema_name: Optional[str] = None
+    agent_recipient_name: Optional[str] = None
     raw_events: list[Any] = field(default_factory=list)
