@@ -342,3 +342,11 @@ Added:
 - Arize's HTTP endpoint rejects gzip.
 - The workspace-based App Insights prerequisite — a hard blocker if unmet.
 - The durable-cursor and single-replica constraints for any Azure deployment.
+
+### Live check: bridge code to Dynatrace (sprint tenant, 2026-12-11)
+`scripts/import_file.py tests/fixtures/live_data_dump.json --export --shift-to-now --include-design-mode`, Dynatrace target only (`BRIDGE_DT_ENDPOINT` on the `.sprint.dynatracelabs.com` ingest host, platform token, `Bearer`). Queried back with `dtctl` (`--context my-sprint`, `from: now()-30m`):
+- **10 traces, 57 spans, all stored**, including the first run's 10/10 HTTP-level acceptance. Every trace has exactly one root span.
+- Span names and operations as designed: `invoke_agent Demo Copilot Bot` (10 roots, `gen_ai.agent.invocation.root=true`), `invoke_workflow <topic>`, `execute_tool <kind>`, plain `BotMessageReceived`/`BotMessageSend` with no operation name, and 3 unnamed nested `invoke_agent` spans (sub-agents, by design).
+- `gen_ai.agent.name`/`gen_ai.agent.id`/`gen_ai.conversation.id`, `gen_ai.provider.name=microsoft.copilot_studio` and `gen_ai.input.messages`/`output.messages` (spec JSON shape) are all present; no `llm.*`/`openinference.*` attributes (conventions `genai`).
+- **Not yet checked:** the AI Observability app's agent and conversation views, content masking in OpenPipeline, the continuous bridge against the live App Insights resource, and Arize.
+- **Finding to revisit:** topic action nodes (`Question`, `ConditionGroup`, `SendActivity`) become `execute_tool` spans. They are flow-control steps, not tool calls, so they will inflate tool-usage views. Consider mapping only real actions (connectors, flows, `InvokeFlowAction`) to `execute_tool` and the rest to plain spans.
