@@ -77,3 +77,20 @@ customEvents
                       tostring(customDimensions["AgentId"]), tostring(customDimensions["agentId"]))
 | where isnotempty(b)
 | summarize events = count() by b
+
+// ---------------------------------------------------------------------------
+// 9. Test-canvas vs production traffic. The bridge DROPS designMode=True events by default
+//    (BRIDGE_EXCLUDE_DESIGN_MODE=true), so a resource holding only test-canvas traffic exports nothing.
+customEvents
+| where timestamp > ago(30d)
+| extend design_mode = coalesce(tostring(customDimensions["DesignMode"]), tostring(customDimensions["designMode"])),
+         channel = coalesce(tostring(customDimensions["channelId"]), tostring(customDimensions["ChannelId"]))
+| summarize events = count(), conversations = dcount(tostring(customDimensions["conversationId"])), first_seen = min(timestamp), last_seen = max(timestamp) by design_mode, channel
+
+// ---------------------------------------------------------------------------
+// 10. Ingestion lag: event timestamp -> available in the workspace. Sizes the bridge's _INGESTION_LAG
+//     safety buffer and the "how stale can events be" question for Dynatrace's span-age cutoff.
+customEvents
+| where timestamp > ago(7d)
+| extend lag_s = (ingestion_time() - timestamp) / 1s
+| summarize events = count(), p50_s = round(percentile(lag_s, 50), 1), p95_s = round(percentile(lag_s, 95), 1), max_s = round(max(lag_s), 1)
