@@ -45,3 +45,7 @@ wheels/
 
 # Playwright MCP browser automation
 .playwright-mcp/
+
+# Local secrets (never commit)
+dynatrace_token
+*.token
