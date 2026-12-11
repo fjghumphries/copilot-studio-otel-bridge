@@ -55,6 +55,11 @@ class ExportSettings(BaseSettings):
     # one cycle of 3000 spans lost 15% and one of 12000 lost 70%.  So size the
     # queue generously AND flush every ``flush_every_spans`` spans, which caps
     # how many can be in flight whatever the cycle's volume.
+    # Span kind of each turn's root (invoke_agent) span.  "server" makes it an
+    # entry point, so Dynatrace creates a service and lists it in Distributed
+    # Traces; with "internal" the spans are stored but those views stay empty.
+    root_span_kind: Literal["server", "internal"] = "server"
+
     span_queue_size: int = 8192
     flush_every_spans: int = 2000
 

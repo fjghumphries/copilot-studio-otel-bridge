@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
@@ -11,6 +10,7 @@ from opentelemetry import trace as trace_api
 from opentelemetry.trace import (
     NonRecordingSpan,
     SpanContext,
+    SpanKind,
     StatusCode,
     TraceFlags,
     Tracer,
@@ -34,8 +34,12 @@ class SpanBuilder:
     live instrumentation.
     """
 
-    def __init__(self, tracer: Tracer) -> None:
+    def __init__(self, tracer: Tracer, root_kind: SpanKind = SpanKind.INTERNAL) -> None:
         self._tracer = tracer
+        # Dynatrace builds services and "requests" (what the Distributed Traces
+        # app lists) from SERVER and CONSUMER spans.  A trace made only of
+        # INTERNAL spans is stored but never shows up there.
+        self._root_kind = root_kind
 
     def export_trace_tree(
         self,
@@ -73,15 +77,18 @@ class SpanBuilder:
         if parent_span_id and trace_id:
             # Child span: link to parent via context so it shares the trace_id.
             parent_ctx = self._make_parent_context(trace_id, parent_span_id)
+            kind = SpanKind.INTERNAL
         else:
             # Root span: no parent context → SDK creates a true root span.
             parent_ctx = None
+            kind = self._root_kind
 
         mapped_attrs = attributes_map(node)
 
         span = self._tracer.start_span(
             name=name_map(node) if name_map else node.name,
             context=parent_ctx,
+            kind=kind,
             attributes=mapped_attrs,
             start_time=_dt_to_ns(node.start_time),
         )

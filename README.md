@@ -41,6 +41,8 @@ invoke_agent <agent name>          root, one per turn; carries the user message 
     └── <dialog step>              questions, messages, conditions as plain spans
 ```
 
+The root span is marked as a `server` span (an entry point). Dynatrace builds services and its Distributed Traces list from entry-point spans, so with all-internal spans the data is stored but those views are empty. Set `BRIDGE_ROOT_SPAN_KIND=internal` to turn this off.
+
 Attributes include `gen_ai.operation.name`, `gen_ai.provider.name` (`microsoft.copilot_studio`), `gen_ai.conversation.id`, `gen_ai.agent.*`, `gen_ai.input.messages` / `gen_ai.output.messages`, and Copilot-specific details under `copilot.*` (channel, topic, design mode). Dynatrace attached its GenAI agent, provider and service entity IDs to the spans in testing; how they look in the AI Observability app has not been checked yet.
 
 ## What it cannot give you

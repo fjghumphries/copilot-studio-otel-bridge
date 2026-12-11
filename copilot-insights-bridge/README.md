@@ -61,6 +61,7 @@ All variables use the `BRIDGE_` prefix. Examples: [.env.example](.env.example) (
 | `BRIDGE_MAX_SPAN_AGE_MINUTES` | 25 with Dynatrace, else off | Oldest span the bridge will export |
 | `BRIDGE_ARIZE_SPACE_ID`, `BRIDGE_ARIZE_API_KEY`, `BRIDGE_ARIZE_PROJECT_NAME`, `BRIDGE_ARIZE_PROTOCOL` | none, none, `copilot-studio`, `grpc` | Arize AX |
 | `BRIDGE_OTLP_ENDPOINT`, `BRIDGE_OTLP_HEADERS` | none | Generic OTLP/HTTP, headers as `k1=v1,k2=v2` |
+| `BRIDGE_ROOT_SPAN_KIND` | `server` | Span kind of each turn's root span. `server` makes Dynatrace create a service and list the traces in Distributed Traces; `internal` stores the spans but those views stay empty |
 | `BRIDGE_SPAN_QUEUE_SIZE`, `BRIDGE_FLUSH_EVERY_SPANS` | `8192`, `2000` | Export back-pressure; see [Limits and capacity](#limits-and-capacity) |
 
 **Bridge service**

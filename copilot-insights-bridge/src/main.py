@@ -7,6 +7,8 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
+from opentelemetry.trace import SpanKind
+
 from src.config import BridgeSettings
 from src.export.otel_exporter import (
     build_targets,
@@ -24,6 +26,8 @@ from src.state.cursor import Cursor
 from src.transformation.factory import build_mapper
 
 logger = logging.getLogger(__name__)
+
+_ROOT_KINDS = {"server": SpanKind.SERVER, "internal": SpanKind.INTERNAL}
 
 
 def _event_dedup_key(event: AppInsightsEvent) -> tuple[str, str, str]:
@@ -48,7 +52,10 @@ class BridgePipeline:
             max_queue_size=settings.span_queue_size,
         )
         self._warn_if_window_exceeds_age_limit()
-        self._span_builder = SpanBuilder(self._provider.get_tracer("copilot-bridge"))
+        self._span_builder = SpanBuilder(
+            self._provider.get_tracer("copilot-bridge"),
+            root_kind=_ROOT_KINDS[settings.root_span_kind],
+        )
         self._cursor = Cursor(cursor_path=settings.cursor_path)
 
         # Event buffer: accumulate events per conversation_id until grace period elapses

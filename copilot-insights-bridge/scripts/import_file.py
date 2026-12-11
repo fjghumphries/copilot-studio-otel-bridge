@@ -23,6 +23,8 @@ from pathlib import Path
 # Add project root to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from opentelemetry.trace import SpanKind
+
 from src.extraction.loader import load_events_from_file
 from src.extraction.models import AppInsightsEvent
 from src.logging_config import configure_logging
@@ -275,7 +277,10 @@ def export_trees(
         arize_project_name=settings.arize_project_name if "arize" in settings.targets else None,
         max_queue_size=settings.span_queue_size,
     )
-    span_builder = SpanBuilder(provider.get_tracer("copilot-bridge"))
+    span_builder = SpanBuilder(
+        provider.get_tracer("copilot-bridge"),
+        root_kind=SpanKind.SERVER if settings.root_span_kind == "server" else SpanKind.INTERNAL,
+    )
     mapper = build_mapper(settings)
 
     exported = 0

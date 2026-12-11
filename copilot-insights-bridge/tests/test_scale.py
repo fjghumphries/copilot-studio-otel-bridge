@@ -225,3 +225,41 @@ class TestDedupBookkeeping:
         # Quadratic would be ~16x for 4x the events; linear is ~4x.  Allow ample
         # slack for a loaded CI machine, but 16x must not pass.
         assert large < small * 10, f"cleanup looks superlinear: {small:.3f}s -> {large:.3f}s"
+
+
+class TestRootSpanKind:
+    """Dynatrace lists a trace under Distributed Traces only if its root is an
+    entry point (SERVER/CONSUMER); an all-INTERNAL trace is stored but invisible."""
+
+    @staticmethod
+    def _export(root_kind=None):
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+            InMemorySpanExporter,
+        )
+        from opentelemetry.trace import SpanKind
+
+        memory = InMemorySpanExporter()
+        provider = TracerProvider()
+        provider.add_span_processor(SimpleSpanProcessor(memory))
+        kwargs = {} if root_kind is None else {"root_kind": root_kind}
+        SpanBuilder(provider.get_tracer("t"), **kwargs).export_trace_tree(
+            _tree(0, 2), attributes_map=lambda n: {}
+        )
+        return {s.name: s.kind for s in memory.get_finished_spans()}, SpanKind
+
+    def test_default_keeps_every_span_internal(self):
+        kinds, span_kind = self._export()
+        assert set(kinds.values()) == {span_kind.INTERNAL}
+
+    def test_server_root_only_the_root_is_an_entry_point(self):
+        from opentelemetry.trace import SpanKind
+
+        kinds, _ = self._export(SpanKind.SERVER)
+        assert kinds["root-0"] == SpanKind.SERVER
+        assert kinds["child-0-0"] == SpanKind.INTERNAL
+        assert kinds["child-0-1"] == SpanKind.INTERNAL
+
+    def test_setting_defaults_to_server(self):
+        assert _settings().root_span_kind == "server"
+        assert _settings(root_span_kind="internal").root_span_kind == "internal"
