@@ -4,6 +4,8 @@ Runs the Copilot Studio bridge in your subscription: it reads the agent's teleme
 
 > **Status: deployed once on a throwaway test group.** The infrastructure deploys (environment, Azure Files link, app, probes) and the container starts and authenticates with its managed identity. The Monitoring Reader grant could not be tested because the test account lacked rights to create role assignments (see [What is not verified](#what-is-not-verified)).
 
+> **Deploying in an enterprise subscription?** Read [WHO-DOES-WHAT.md](WHO-DOES-WHAT.md) first. It shows which steps need which rights (only one needs elevated rights), three ways to split the work between the requester and a platform team, and a request sheet you can paste into a change ticket.
+
 ## Before you start
 
 | Need | Detail |
@@ -12,7 +14,7 @@ Runs the Copilot Studio bridge in your subscription: it reads the agent's teleme
 | App Insights resource ID | Portal: the resource, **Properties**, **Resource ID**. |
 | Dynatrace environment URL | `https://<env-id>.live.dynatrace.com`. The `.live.` host, no path. The `.apps.` host returns 404. |
 | Dynatrace ingest token | Platform token `dt0s16.*` with `openpipeline:traces:ingest`, or access token `dt0c01.*` with `openTelemetryTrace.ingest`. The bridge picks `Bearer` or `Api-Token` from the prefix. |
-| Rights | Contributor on the target resource group, plus Owner or User Access Administrator on the App Insights resource if you want the template to grant the role (otherwise turn `assignMonitoringReader` off, see [If the deployment fails](#if-the-deployment-fails)). |
+| Rights | Contributor on the target resource group, plus Owner or User Access Administrator on the App Insights resource if you want the template to grant the role. Without them, turn `assignMonitoringReader` off and have someone with those rights grant the role: see [WHO-DOES-WHAT.md](WHO-DOES-WHAT.md). |
 | Published agent traffic | Test-canvas conversations are flagged `DesignMode=True` and are **dropped by default** (`excludeDesignMode=true`). Chat with the published agent through the demo website or another channel, or set `excludeDesignMode=false` to see test traffic. |
 
 ## Option 1: always-on (default)

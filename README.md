@@ -96,7 +96,7 @@ Dynatrace silently drops spans older than roughly 30 to 60 minutes, so historica
 
 ## Deploy to Azure
 
-Templates for an always-on Container App or a scheduled Container Apps Job, with a step-by-step CLI install and a troubleshooting table, are in [deploy/azure](deploy/azure/README.md). The Deploy to Azure buttons there only work once this repository and the container image are public.
+Who needs which Azure rights, and how to split the work with a platform team: [deploy/azure/WHO-DOES-WHAT.md](deploy/azure/WHO-DOES-WHAT.md). Templates for an always-on Container App or a scheduled Container Apps Job, with a step-by-step CLI install and a troubleshooting table, are in [deploy/azure](deploy/azure/README.md). The Deploy to Azure buttons there only work once this repository and the container image are public.
 
 ## Project layout
 
