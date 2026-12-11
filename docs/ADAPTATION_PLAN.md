@@ -18,7 +18,7 @@ Scope: the **standard harness** Copilot Studio agent only. Power Apps managed-en
 | `.gitignore` | ✅ Fixed: the blanket `*.json` rule would have hidden `deploy/azure/azuredeploy.json`. |
 | Baseline tests | ✅ 168/168 pass on Python 3.14.7. Note: 3 CLI tests in `test_import.py` shell out to a bare `python`, which does not exist on a stock macOS PATH. Fix with `sys.executable` when the script is renamed (Phase 2). |
 | Dynatrace ingest + max-span-age test | ✅ **First run done (sprint tenant, 2026-12-11).** Platform token (`Bearer`) accepted by `/api/v2/otlp/v1/traces` on the `*.sprint.dynatracelabs.com` host. All 5 spans returned HTTP 200, but **only the 6-minute-old span was stored.** The 2-day and 7-day spans were silently dropped (still absent after 90 s of polling, no clamped copy). 30-day and 90-day spans are untestable here: every spans bucket has 10-day retention. Cutoff is somewhere between 6 min and 48 h; a second run (`PHASE0_AGES="30m,1h,3h,6h,12h,24h"`) pins it down. |
-| App Insights inspection | ⏳ `scripts/phase0/appinsights_inspect.kql` is ready (not executed; needs your resource). |
+| App Insights inspection | ✅ **Run against a real resource** (`scripts/phase0/run_appinsights_inspect.py`, same `LogsQueryClient` path as the bridge; works with the signed-in identity, Monitoring Reader specifically still untested). 1 agent, 3 conversations, 38 events, all test canvas. Findings in §3.4 and §7: `cloud_RoleInstance` carries the agent display name on every event; **every event has `DesignMode=True`, so the default `BRIDGE_EXCLUDE_DESIGN_MODE=true` exports nothing**; ingestion lag p50 32 s, p95/max 200 s versus the bridge's hard-coded 2-minute margin. |
 
 ## 1. What the source repo does today
 
@@ -119,13 +119,22 @@ Cross-cutting rules:
 ### 3.4 Multiple agents in one App Insights resource
 This works today at the trace level — grouping is by `conversation_id`, so agents never bleed into each other's traces. What's missing is **attribution**.
 
+**Observed in a real resource (2026-12-11, one agent, test canvas, 38 events):**
+- `cloud_RoleInstance` = `Standard Telemetry Demo Agent` (the display name) on **every** event; `cloud_RoleName` = `Microsoft Copilot Studio`; `application_Version` looks like the agent version.
+- `recipientName` = `cr689_StandardTelemetryDemoAgent` (the schema name, not the display name). `recipientId` = `Default-<env-guid>/<bot-guid>`; the bot GUID is the last path segment.
+- All three conversations begin with `TopicStart`, not `BotMessageReceived`, so a `recipientName`-from-first-message approach would leave the early spans unnamed.
+- Caveat: only one agent was present, so that `cloud_RoleInstance` varies per agent is **unverified**. Create a second agent on the same resource to confirm before relying on it.
+
 Agent name resolution, in priority order:
-1. `recipientName` / `recipientId` from the conversation's `BotMessageReceived` events, stamped on **every span of that conversation** as `gen_ai.agent.name` / `gen_ai.agent.id`.
-2. `BRIDGE_AGENT_NAME` fallback for a single-agent resource.
-3. Otherwise **omit** — the spec says not to capture `gen_ai.agent.name` when no meaningful low-cardinality name exists.
+1. `cloud_RoleInstance` on the event itself (display name). Needs `cloud_RoleName`, `cloud_RoleInstance` and `application_Version` added to the KQL `project` in `extraction/queries.py` and to `AppInsightsEvent`. This is per event, so **no conversation→agent cache is needed**.
+2. `recipientName` from the conversation's `BotMessageReceived` events (schema name), kept as `copilot.agent.schema_name`.
+3. `BRIDGE_AGENT_NAME` fallback for a single-agent resource.
+4. Otherwise **omit** — the spec says not to capture `gen_ai.agent.name` when no meaningful low-cardinality name exists.
+
+Other agent attributes: `gen_ai.agent.id` = bot GUID parsed from `recipientId`; `gen_ai.agent.version` = `application_Version`.
 
 Edge cases:
-- **Name arrives in an earlier poll cycle.** A conversation whose `BotMessageReceived` landed in a previous window would export unnamed. Fix: a small conversation→(name, id) cache persisted alongside the cursor. The existing buffer grace period also helps.
+- **Name arrives in an earlier poll cycle.** Only matters if resolution falls back to `recipientName` (priority 2). With `cloud_RoleInstance` present on every event it does not arise; if the fallback is needed, add a small conversation→(name, id) cache persisted alongside the cursor.
 - **`recipientId` varies by channel.** Fixtures show `28:<guid>` (Teams) and `Default-<env>/<bot-guid>` (test canvas) — the same agent can present different IDs. Use the display name as the primary key, keep the ID as-is, put the channel in `copilot.channel_id`.
 - **Duplicate display names** merge in name-based views; `gen_ai.agent.id` still separates them.
 - **Sub-agents** have no name of their own. Default to omitting rather than inheriting the parent's, which would hide the delegation in agent views.
@@ -302,6 +311,8 @@ Open:
 - Dual-write roughly doubles attribute volume; `SEMCONV=genai` is the mitigation.
 - `gen_ai.agent.name` must stay low cardinality. Renames split series; duplicates merge them. The ID is the tie-breaker.
 - Content is exported by default. A direct-to-Dynatrace deploy with no masking rule stores raw prompts and responses.
+- **Ingestion lag exceeds the cursor margin (observed).** Lag p50 32 s, p95/max 200 s (small sample) versus the hard-coded 2-minute margin (`_INGESTION_LAG`, `main.py:24,159`): late events are skipped permanently. Phase 2: make it configurable (`BRIDGE_INGESTION_LAG_SECONDS`, default ~300) and re-read the overlap, relying on the existing dedup keys.
+- **Design-mode default exports nothing on a dev resource (observed).** All 38 events were `DesignMode=True`, and `BRIDGE_EXCLUDE_DESIGN_MODE` defaults to true. Document this prominently, expose it as a template parameter, and set it to false for the demo resource.
 - The single-replica constraint is a real availability ceiling: during a revision swap the bridge is briefly down. Harmless given the cursor, worth stating.
 
 ---
