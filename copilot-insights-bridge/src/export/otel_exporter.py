@@ -178,11 +178,18 @@ def create_tracer_provider(
     *,
     service_name: str = "copilot-studio",
     arize_project_name: str | None = None,
+    max_queue_size: int = 8192,
 ) -> TracerProvider:
     """One TracerProvider, one BatchSpanProcessor per target.
 
     ``arize_project_name`` adds the Arize project resource attributes; pass it
     only when Arize is a target.
+
+    ``max_queue_size`` overrides the SDK's default of 2048.  A full queue is
+    not back-pressure: the processor discards the overflow and logs a warning,
+    so a cycle bigger than the queue loses spans without failing.  The caller
+    must still flush periodically (see ``BridgePipeline._export_trees``); the
+    queue only provides headroom between flushes.
     """
     if not targets:
         raise ConfigError("At least one export target is required")
@@ -193,7 +200,9 @@ def create_tracer_provider(
         attrs["openinference.project.name"] = arize_project_name
     provider = TracerProvider(resource=Resource.create(attrs))
     for target in targets:
-        provider.add_span_processor(BatchSpanProcessor(_make_exporter(target)))
+        provider.add_span_processor(
+            BatchSpanProcessor(_make_exporter(target), max_queue_size=max_queue_size)
+        )
         logger.info(
             "Exporting spans to %s (%s) at %s", target.name, target.protocol, target.endpoint
         )

@@ -273,19 +273,25 @@ def export_trees(
         build_targets(settings),
         service_name=settings.service_name,
         arize_project_name=settings.arize_project_name if "arize" in settings.targets else None,
+        max_queue_size=settings.span_queue_size,
     )
     span_builder = SpanBuilder(provider.get_tracer("copilot-bridge"))
     mapper = build_mapper(settings)
 
     exported = 0
+    pending = 0
     for root in trees:
         try:
-            span_builder.export_trace_tree(
+            pending += span_builder.export_trace_tree(
                 root, attributes_map=mapper.map_attributes, name_map=mapper.span_name
             )
             exported += 1
         except Exception:
             logger.exception("Failed to export tree: %s", root.name)
+        # The exporter queue drops spans once full, so drain it as we go.
+        if pending >= settings.flush_every_spans:
+            provider.force_flush()
+            pending = 0
 
     logger.info("Flushing spans to %s...", ", ".join(settings.targets))
     provider.force_flush()

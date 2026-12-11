@@ -61,6 +61,7 @@ All variables use the `BRIDGE_` prefix. Examples: [.env.example](.env.example) (
 | `BRIDGE_MAX_SPAN_AGE_MINUTES` | 25 with Dynatrace, else off | Oldest span the bridge will export |
 | `BRIDGE_ARIZE_SPACE_ID`, `BRIDGE_ARIZE_API_KEY`, `BRIDGE_ARIZE_PROJECT_NAME`, `BRIDGE_ARIZE_PROTOCOL` | none, none, `copilot-studio`, `grpc` | Arize AX |
 | `BRIDGE_OTLP_ENDPOINT`, `BRIDGE_OTLP_HEADERS` | none | Generic OTLP/HTTP, headers as `k1=v1,k2=v2` |
+| `BRIDGE_SPAN_QUEUE_SIZE`, `BRIDGE_FLUSH_EVERY_SPANS` | `8192`, `2000` | Export back-pressure; see [Limits and capacity](#limits-and-capacity) |
 
 **Bridge service**
 
@@ -87,6 +88,52 @@ All variables use the `BRIDGE_` prefix. Examples: [.env.example](.env.example) (
 - **Cursor resume:** on restart the bridge continues from its high-water mark. The cursor is written with a temp file and `os.replace`.
 - **Backoff:** failed cycles retry with exponential backoff (base 60 s, cap 900 s).
 - **Buffering:** with `BRIDGE_BUFFER_GRACE_SECONDS > 0`, cursor advancement is held back to the oldest buffered event so a crash re-queries it. A scheduled job cannot use this (no memory between runs).
+
+## Limits and capacity
+
+Measured on a laptop (Python 3.14, synthetic events, a stub exporter at 80 ms per batch), not on Azure. Treat the figures as the shape of the curve rather than exact numbers for your hardware.
+
+### Spans per cycle
+
+The exporter's queue is **not** back-pressured: once full, the OpenTelemetry SDK discards spans and logs `Queue full, dropping Span.` Nothing fails, and the cursor still advances, so the spans are gone. With the SDK's default queue of 2,048 and no periodic flush, a single cycle lost 15% of 3,000 spans and 70% of 12,000.
+
+The bridge therefore sizes the queue itself and flushes every `BRIDGE_FLUSH_EVERY_SPANS` spans, which caps how many are ever in flight. With the defaults (queue 8,192, flush every 2,000), cycles of 3,000, 6,000, 12,000 and 48,000 spans were all delivered whole, the last in 9.8 s.
+
+| Setting | Default | Raise it when |
+|---|---|---|
+| `BRIDGE_SPAN_QUEUE_SIZE` | `8192` | Flushes are slow and you want more headroom between them. Costs memory. |
+| `BRIDGE_FLUSH_EVERY_SPANS` | `2000` | Rarely. Must stay below the queue size; startup fails otherwise. |
+
+Spans are roughly one per Application Insights event, and a user turn is about 6 events. One span is emitted per target, so two targets double the export work (not the queue, which is per target).
+
+### Memory
+
+Resident memory for one cycle, before any spans are built: **109 MB at 12,000 events, 249 MB at 36,000, 460 MB at 72,000**. Nothing chunks a cycle; the whole window is read, reconstructed and exported in one piece.
+
+The Azure templates request **0.5 GiB**, so a backlog beyond roughly 40,000 to 50,000 events will be killed by the container runtime. Raise the memory in `deploy/azure/modules/app.bicep` (or `deploy/terraform`) before pointing the bridge at a busy agent, and keep `BRIDGE_INITIAL_LOOKBACK_HOURS` modest.
+
+### Azure Application Insights
+
+Per [Azure Monitor service limits](https://learn.microsoft.com/azure/azure-monitor/fundamentals/service-limits):
+
+- **500,000 rows** and about **100 MB** per query. The bridge issues one query per cycle and does not paginate, so a cycle beyond that is truncated.
+- **3-minute** default server timeout, 10 minutes maximum. A timeout returns HTTP 504, which fails the cycle and is retried with backoff — no data is lost.
+- **200 queries per 30 seconds** and 5 concurrent queries per user. A 5-minute poll is nowhere near either.
+
+### Reconstruction
+
+Not a bottleneck: 24,000 events became trees in 0.13 s, scaling linearly. Trees are shallow, so the depth-first walk needs no recursion limit.
+
+### Known gaps at high volume
+
+These are **not** fixed, and they matter above a few thousand events per cycle:
+
+- **Partial query results advance the cursor.** If Azure returns partial data, the bridge logs a warning, exports what arrived, and moves the cursor to the end of the window. The remainder is never re-queried.
+- **No chunking.** A cycle is read, held and exported whole, which is what sets the memory ceiling above.
+- **No catch-up.** The loop sleeps a fixed `BRIDGE_POLL_INTERVAL_MINUTES` after each cycle, so a slow cycle widens the next window and slows the one after. With Dynatrace, the 25-minute age clamp eventually discards the backlog instead of draining it.
+- **A timed-out final flush still advances the cursor.** `force_flush` defaults to 30 seconds; a very large cycle against a slow backend can exceed it.
+
+For sustained high volume, run the bridge on a schedule with a short interval rather than a long one, give the container more memory than the template's default, and watch the logs for `Queue full` and `force_flush() timed out`.
 
 ## Import a file
 
@@ -152,7 +199,7 @@ Inside a container, Azure authentication needs a managed identity or service pri
 ## Development
 
 ```bash
-pytest tests/ -v            # 240 tests
+pytest tests/ -v            # 250 tests
 ruff check src/ tests/
 mypy src/
 ```

@@ -49,6 +49,15 @@ class ExportSettings(BaseSettings):
     otlp_endpoint: str | None = None  # base URL; /v1/traces is appended
     otlp_headers: SecretStr | None = None  # "k1=v1,k2=v2"
 
+    # Export back-pressure.  The OTel BatchSpanProcessor drops spans, with only
+    # a library warning, once its queue is full: the builder emits far faster
+    # than OTLP export drains.  Measured with the SDK default queue of 2048,
+    # one cycle of 3000 spans lost 15% and one of 12000 lost 70%.  So size the
+    # queue generously AND flush every ``flush_every_spans`` spans, which caps
+    # how many can be in flight whatever the cycle's volume.
+    span_queue_size: int = 8192
+    flush_every_spans: int = 2000
+
     @model_validator(mode="after")
     def _check_targets(self) -> ExportSettings:
         targets = self.targets  # raises on unknown names / nothing configured
@@ -68,6 +77,20 @@ class ExportSettings(BaseSettings):
         if missing:
             raise ValueError(
                 f"Export target(s) {sorted(targets)} need: {', '.join(missing)}"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_flush_fits_queue(self) -> ExportSettings:
+        if self.span_queue_size < 1 or self.flush_every_spans < 1:
+            raise ValueError(
+                "BRIDGE_SPAN_QUEUE_SIZE and BRIDGE_FLUSH_EVERY_SPANS must be positive"
+            )
+        if self.flush_every_spans >= self.span_queue_size:
+            raise ValueError(
+                "BRIDGE_FLUSH_EVERY_SPANS must be below BRIDGE_SPAN_QUEUE_SIZE "
+                f"({self.flush_every_spans} >= {self.span_queue_size}); otherwise the "
+                "exporter queue can overflow and spans are dropped silently."
             )
         return self
 

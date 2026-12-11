@@ -45,6 +45,7 @@ class BridgePipeline:
             arize_project_name=(
                 settings.arize_project_name if "arize" in settings.targets else None
             ),
+            max_queue_size=settings.span_queue_size,
         )
         self._warn_if_window_exceeds_age_limit()
         self._span_builder = SpanBuilder(self._provider.get_tracer("copilot-bridge"))
@@ -69,11 +70,32 @@ class BridgePipeline:
                 max_age,
             )
 
+    def _flush(self) -> bool:
+        """Drain the exporter queues.  Never raises: spans are already queued."""
+        try:
+            flushed = self._provider.force_flush()
+        except Exception:
+            logger.warning("force_flush() failed; spans may be delayed", exc_info=True)
+            return False
+        if not flushed:
+            logger.warning("force_flush() timed out; spans may be delayed")
+        return flushed
+
     def _export_trees(self, trees: list[SpanNode]) -> int:
+        """Emit every tree, flushing often enough that no span is dropped.
+
+        The OTel BatchSpanProcessor is not back-pressured: once its queue is
+        full it discards spans and only logs a warning, and this loop emits
+        far faster than OTLP export drains.  Flushing every
+        ``flush_every_spans`` spans bounds how many are ever in flight, so a
+        cycle of any size is delivered whole.
+        """
         exported = 0
+        pending = 0
+        limit = self._settings.flush_every_spans
         for root in trees:
             try:
-                self._span_builder.export_trace_tree(
+                pending += self._span_builder.export_trace_tree(
                     root,
                     attributes_map=self._mapper.map_attributes,
                     name_map=self._mapper.span_name,
@@ -81,6 +103,9 @@ class BridgePipeline:
                 exported += 1
             except Exception:
                 logger.exception("Failed to export tree rooted at %s", root)
+            if pending >= limit:
+                self._flush()
+                pending = 0
         return exported
 
     def run_once(self) -> int:
@@ -161,12 +186,15 @@ class BridgePipeline:
         # Collect events from mature conversations
         mature_events: list[AppInsightsEvent] = []
         for conv_id in mature_conv_ids:
-            mature_events.extend(self._event_buffer.pop(conv_id))
+            conv_events = self._event_buffer.pop(conv_id)
             self._buffer_first_seen.pop(conv_id, None)
-            # Clean up seen keys for exported conversations so memory doesn't grow unbounded
-            self._seen_event_keys -= {
-                _event_dedup_key(e) for e in mature_events if e.conversation_id == conv_id
-            }
+            # Forget this conversation's keys so memory doesn't grow unbounded.
+            # Scan only its own events: re-filtering the accumulated list once
+            # per conversation made this quadratic (7.7 s for 48k events).
+            self._seen_event_keys.difference_update(
+                _event_dedup_key(e) for e in conv_events
+            )
+            mature_events.extend(conv_events)
 
         logger.info(
             "Exporting %d events from %d mature conversations (%d conversations still buffered)",
@@ -178,14 +206,9 @@ class BridgePipeline:
 
         exported = self._export_trees(trees)
 
-        # force_flush: swallow errors -- spans are queued in BatchSpanProcessor
+        # Final flush: swallow errors -- spans are queued in BatchSpanProcessor
         # which has its own retry. Don't block cursor advancement.
-        try:
-            flushed = self._provider.force_flush()
-            if not flushed:
-                logger.warning("force_flush() timed out; spans may be delayed")
-        except Exception:
-            logger.warning("force_flush() failed; spans may be delayed", exc_info=True)
+        self._flush()
 
         # Advance cursor: don't move past events still in the buffer
         if self._event_buffer:

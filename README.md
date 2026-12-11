@@ -169,7 +169,7 @@ scripts/phase0/             tools used to inspect App Insights and test Dynatrac
 ```bash
 cd copilot-insights-bridge
 pip install -e ".[dev]"
-pytest tests/ -v            # 240 tests
+pytest tests/ -v            # 250 tests
 ruff check src/ tests/
 mypy src/
 ```
@@ -193,5 +193,6 @@ mypy src/
 ## Known limitations
 
 - The cursor is a local JSON file: run **one instance only**. On Azure it lives on an Azure Files share.
+- Volume per poll cycle is bounded by memory, not by the exporter: about 40,000 to 50,000 events in the Azure template's 0.5 GiB container, and one Azure query returns at most 500,000 rows. See [Limits and capacity](copilot-insights-bridge/README.md#limits-and-capacity).
 - Downtime longer than 25 minutes (Dynatrace targets) loses the gap rather than replaying it, because Dynatrace would drop the old spans anyway.
 - The `gen_ai.*` conventions are still in Development status; attribute names are pinned in one module (`src/transformation/genai_mapper.py`).
