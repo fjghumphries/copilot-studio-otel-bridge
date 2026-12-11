@@ -59,6 +59,15 @@ class ExportSettings(BaseSettings):
     # entry point, so Dynatrace creates a service and lists it in Distributed
     # Traces; with "internal" the spans are stored but those views stay empty.
     root_span_kind: Literal["server", "internal"] = "server"
+    # "fixed": every span goes to one service (service_name).  "agent": one
+    # Dynatrace service per Copilot Studio agent, named after the agent;
+    # service_name is the fallback when a trace has no agent name.  service.name
+    # is a Resource attribute (a span-level one is ignored by Dynatrace), so
+    # each agent gets its own tracer provider.
+    service_name_mode: Literal["fixed", "agent"] = "agent"
+    # In "agent" mode, at most this many agent services are created; further
+    # agents fall back to service_name so a bad name cannot make unbounded services.
+    max_agent_services: int = 20
 
     span_queue_size: int = 8192
     flush_every_spans: int = 2000

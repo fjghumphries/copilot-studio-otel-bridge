@@ -305,3 +305,75 @@ class TestIngestionCursor:
         held = state.last_processed_timestamp
         assert held == ev.ingested_at - timedelta(microseconds=1)
         p._provider.shutdown()
+
+
+class TestPerAgentServices:
+    """service.name is a Resource attribute, so each agent needs its own provider."""
+
+    def _root(self, agent):
+        node = _tree(0, 1)
+        node.agent_name = agent
+        return node
+
+    def _pipe(self, **overrides):
+        return _pipeline(_settings(**overrides))
+
+    def _spy(self):
+        created = []
+
+        def fake(targets, *, service_name, **kw):
+            provider = MagicMock()
+            provider.service = service_name
+            provider.force_flush.return_value = True
+            created.append(provider)
+            return provider
+
+        return created, fake
+
+    def test_each_agent_gets_its_own_service(self):
+        pipe = self._pipe()
+        created, fake = self._spy()
+        with patch("src.main.create_tracer_provider", side_effect=fake):
+            a1 = pipe._builder_for(self._root("Agent A"))
+            a2 = pipe._builder_for(self._root("Agent A"))
+            b = pipe._builder_for(self._root("Agent B"))
+        assert a1 is a2 and a1 is not b
+        assert [p.service for p in created] == ["Agent A", "Agent B"]
+
+    def test_missing_agent_name_uses_default_service(self):
+        pipe = self._pipe()
+        assert pipe._builder_for(self._root(None)) is pipe._span_builder
+        assert pipe._builder_for(self._root("  ")) is pipe._span_builder
+
+    def test_fixed_mode_never_splits(self):
+        pipe = self._pipe(service_name_mode="fixed")
+        assert pipe._builder_for(self._root("Agent A")) is pipe._span_builder
+        assert pipe._agent_routes == {}
+
+    def test_cap_falls_back_to_default_service(self):
+        pipe = self._pipe(max_agent_services=1)
+        created, fake = self._spy()
+        with patch("src.main.create_tracer_provider", side_effect=fake):
+            first = pipe._builder_for(self._root("A"))
+            over = pipe._builder_for(self._root("B"))
+        assert first is not pipe._span_builder
+        assert over is pipe._span_builder
+        assert len(created) == 1
+
+    def test_flush_and_shutdown_cover_every_provider(self):
+        pipe = self._pipe()
+        created, fake = self._spy()
+        with patch("src.main.create_tracer_provider", side_effect=fake):
+            pipe._builder_for(self._root("A"))
+            pipe._builder_for(self._root("B"))
+        assert pipe._flush() is True
+        for p in created:
+            p.force_flush.assert_called()
+        created[0].force_flush.return_value = False
+        assert pipe._flush() is False
+        with patch("src.main.shutdown_tracer_provider") as shutdown:
+            pipe._shutdown_providers()
+        assert shutdown.call_count == 3  # default + two agents
+
+    def test_default_mode_is_agent(self):
+        assert _settings().service_name_mode == "agent"

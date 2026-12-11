@@ -7,6 +7,7 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
+from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import SpanKind
 
 from src.config import BridgeSettings
@@ -57,6 +58,10 @@ class BridgePipeline:
             root_kind=_ROOT_KINDS[settings.root_span_kind],
         )
         self._cursor = Cursor(cursor_path=settings.cursor_path)
+        # service.name is a Resource attribute, so "agent" mode keeps one
+        # provider + span builder per agent next to the default (fallback) one.
+        self._agent_routes: dict[str, tuple[TracerProvider, SpanBuilder]] = {}
+        self._cap_warned = False
 
         # Event buffer: accumulate events per conversation_id until grace period elapses
         self._event_buffer: dict[str, list[AppInsightsEvent]] = {}
@@ -68,7 +73,8 @@ class BridgePipeline:
         max_age = s.effective_max_span_age_minutes
         if not max_age:
             return
-        worst = (s.effective_ingestion_lag_seconds + s.buffer_grace_seconds) / 60 + s.poll_interval_minutes
+        lag = s.effective_ingestion_lag_seconds + s.buffer_grace_seconds
+        worst = lag / 60 + s.poll_interval_minutes
         if worst >= max_age:
             logger.warning(
                 "Ingestion lag + grace + poll interval (~%.0f min) is not under the "
@@ -97,14 +103,65 @@ class BridgePipeline:
 
     def _flush(self) -> bool:
         """Drain the exporter queues.  Never raises: spans are already queued."""
-        try:
-            flushed = self._provider.force_flush()
-        except Exception:
-            logger.warning("force_flush() failed; spans may be delayed", exc_info=True)
-            return False
-        if not flushed:
-            logger.warning("force_flush() timed out; spans may be delayed")
+        flushed = True
+        for provider in self._all_providers():
+            try:
+                ok = provider.force_flush()
+            except Exception:
+                logger.warning("force_flush() failed; spans may be delayed", exc_info=True)
+                flushed = False
+                continue
+            if not ok:
+                logger.warning("force_flush() timed out; spans may be delayed")
+                flushed = False
         return flushed
+
+    def _all_providers(self) -> list[TracerProvider]:
+        return [self._provider, *(p for p, _ in self._agent_routes.values())]
+
+    def _builder_for(self, root: SpanNode) -> SpanBuilder:
+        """Pick the span builder (and so the service) for one trace tree."""
+        if self._settings.service_name_mode != "agent":
+            return self._span_builder
+        agent = (root.agent_name or "").strip()
+        if not agent or agent == self._settings.service_name:
+            return self._span_builder
+        route = self._agent_routes.get(agent)
+        if route is None:
+            if len(self._agent_routes) >= self._settings.max_agent_services:
+                if not self._cap_warned:
+                    self._cap_warned = True
+                    logger.warning(
+                        "More than %d agents seen; further agents are exported under "
+                        "service %r (raise BRIDGE_MAX_AGENT_SERVICES to change)",
+                        self._settings.max_agent_services,
+                        self._settings.service_name,
+                    )
+                return self._span_builder
+            provider = create_tracer_provider(
+                build_targets(self._settings),
+                service_name=agent,
+                arize_project_name=(
+                    self._settings.arize_project_name
+                    if "arize" in self._settings.targets
+                    else None
+                ),
+                max_queue_size=self._settings.span_queue_size,
+            )
+            builder = SpanBuilder(
+                provider.get_tracer("copilot-bridge"),
+                root_kind=_ROOT_KINDS[self._settings.root_span_kind],
+            )
+            route = self._agent_routes[agent] = (provider, builder)
+            logger.info("Created service %r for agent", agent)
+        return route[1]
+
+    def _shutdown_providers(self) -> None:
+        for provider in self._all_providers():
+            try:
+                shutdown_tracer_provider(provider)
+            except Exception:
+                logger.warning("Shutdown tracer provider failed", exc_info=True)
 
     def _export_trees(self, trees: list[SpanNode]) -> int:
         """Emit every tree, flushing often enough that no span is dropped.
@@ -120,7 +177,7 @@ class BridgePipeline:
         limit = self._settings.flush_every_spans
         for root in trees:
             try:
-                pending += self._span_builder.export_trace_tree(
+                pending += self._builder_for(root).export_trace_tree(
                     root,
                     attributes_map=self._mapper.map_attributes,
                     name_map=self._mapper.span_name,
@@ -339,14 +396,8 @@ class BridgePipeline:
             logger.info("Shutting down bridge")
         finally:
             self._flush_buffer()
-            try:
-                self._provider.force_flush()
-            except Exception:
-                logger.warning("Shutdown force_flush() failed", exc_info=True)
-            try:
-                shutdown_tracer_provider(self._provider)
-            except Exception:
-                logger.warning("Shutdown tracer provider failed", exc_info=True)
+            self._flush()
+            self._shutdown_providers()
 
 
 def run_single_cycle(pipeline: BridgePipeline) -> int:
@@ -358,7 +409,7 @@ def run_single_cycle(pipeline: BridgePipeline) -> int:
     try:
         count = pipeline.run_once()
         pipeline._flush_buffer()
-        flushed = pipeline._provider.force_flush()
+        flushed = pipeline._flush()
         if not flushed:
             logger.warning("force_flush() timed out; some spans may not have been delivered")
         logger.info("Single cycle complete: %d events", count)
@@ -367,10 +418,7 @@ def run_single_cycle(pipeline: BridgePipeline) -> int:
         logger.exception("Single cycle failed")
         return 1
     finally:
-        try:
-            shutdown_tracer_provider(pipeline._provider)
-        except Exception:
-            logger.warning("Shutdown tracer provider failed", exc_info=True)
+        pipeline._shutdown_providers()
 
 
 def main(argv: list[str] | None = None) -> None:

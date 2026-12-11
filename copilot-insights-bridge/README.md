@@ -71,6 +71,8 @@ All variables use the `BRIDGE_` prefix. Examples: [.env.example](.env.example) (
 | `BRIDGE_APPINSIGHTS_RESOURCE_ID` | required | Full Azure resource ID of a workspace-based Application Insights resource |
 | `BRIDGE_POLL_INTERVAL_MINUTES` | `5` | Polling interval |
 | `BRIDGE_INITIAL_LOOKBACK_HOURS` | `24` | First-run lookback (clamped by the span age limit for Dynatrace) |
+| `BRIDGE_SERVICE_NAME_MODE` | `agent` | `agent`: one Dynatrace service per Copilot Studio agent, named after the agent. `fixed`: every span goes to `BRIDGE_SERVICE_NAME`. `service.name` is a Resource attribute (Dynatrace ignores a span-level one), so each agent gets its own exporter |
+| `BRIDGE_MAX_AGENT_SERVICES` | `20` | `agent` mode: cap on agent services; further agents fall back to `BRIDGE_SERVICE_NAME` |
 | `BRIDGE_WINDOW_BY` | `ingestion` | What the query window is measured against: `ingestion` (App Insights `ingestion_time()`, so late events are never missed) or `event` (event timestamp, needs a long lag) |
 | `BRIDGE_INGESTION_LAG_SECONDS` | `30` for `ingestion`, `300` for `event` | The query window ends this far in the past |
 | `BRIDGE_EVENT_TIME_MARGIN_MINUTES` | `60` | `ingestion` mode: how far an event's own timestamp may trail its ingestion time. Bounds the table scan; older stragglers are not exported |
